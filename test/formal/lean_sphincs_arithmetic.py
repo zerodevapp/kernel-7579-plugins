@@ -46,6 +46,8 @@ def evaluate(expr, values):
 
 
 def prove(description, property_, *assumptions):
+    if z3.is_true(z3.simplify(property_)):
+        return
     solver = z3.Solver()
     solver.set(timeout=10_000)
     solver.add(*assumptions, z3.Not(property_))
@@ -55,8 +57,7 @@ def prove(description, property_, *assumptions):
         raise SystemExit(f"{description}: {result}: {detail}")
 
 
-def prove_digit_sum(function):
-    digits = z3.BitVec("digits", 128)
+def digit_sum_expressions(function, digits):
     values = {"digits": z3.ZeroExt(128, digits)}
     for stmt in function["body"]["statements"]:
         value = evaluate(stmt["value"], values)
@@ -67,8 +68,12 @@ def prove_digit_sum(function):
             if stmt["nodeType"] != "YulAssignment" or stmt["variableNames"][0]["name"] != "sum":
                 raise ValueError(f"Unsupported Yul statement: {stmt}")
             result = value
+    return values["group"], result
 
-    group = values["group"]
+
+def prove_digit_sum(function):
+    digits = z3.BitVec("digits", 128)
+    group, result = digit_sum_expressions(function, digits)
     prove("packed digit sums have no high half", z3.Extract(255, 128, group) == 0)
     for i in range(16):
         byte = z3.Extract(8 * i + 7, 8 * i, group)
