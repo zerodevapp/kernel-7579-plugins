@@ -8,6 +8,7 @@ optimizer = true
 optimizer_runs = 20_000
 ast = true  # halmos needs AST; default profile is what halmos's internal `forge build` uses
 dynamic_test_linking = false  # halmos can't execute vm.deployCode; keep `new X()` bytecode inline
+fs_permissions = [{ access = "read", path = "./test/fixtures" }, { access = "read", path = "./verity/artifacts" }]
 
 [dependencies]
 eth-infinitism-account-abstraction = "0.9.0"

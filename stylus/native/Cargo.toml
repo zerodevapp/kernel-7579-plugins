@@ -1,0 +1,30 @@
+[package]
+name = "sphincs-aa-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "sphincs_aa_native"
+
+[[bin]]
+name = "sphincs"
+path = "src/main.rs"
+
+[features]
+experimental-prover = ["lean_vm/experimental_prover"]
+
+[dependencies]
+getrandom = "0.4"
+hex = "0.4.3"
+lean_vm = { git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zeroize = "1.8"
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

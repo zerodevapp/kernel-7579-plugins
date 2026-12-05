@@ -1,0 +1,25 @@
+[package]
+name = "lean-sphincs-verifier-stylus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+export-abi = ["stylus-sdk/export-abi"]
+contract-client-gen = []
+
+[dependencies]
+lean_sphincs = { git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb", default-features = false }
+stylus-sdk = { git = "https://github.com/OffchainLabs/stylus-sdk-rs.git", rev = "76f8b055ec0bf421edd542b164dc2917c9e4e0bd" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

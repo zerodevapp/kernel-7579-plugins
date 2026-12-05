@@ -1,0 +1,948 @@
+{
+ "target": "anvil",
+ "chainId": 31337,
+ "client": "anvil/v1.9.0",
+ "hardFork": "osaka",
+ "prover": {
+  "cpus": 14,
+  "machine": "Darwin arm64"
+ },
+ "directOperationsPerTransaction": 10,
+ "contracts": {
+  "entryPoint": "0x43370900c8de573dB349BEd8DD53b4Ebd3Cce709",
+  "probe": "0x5FC8d32690cc91D4c39d9d3abcBD16989F875707",
+  "evmVerifier": "0x0165878A594ca255338adfa4d48449f69242Eb8F",
+  "unrolledVerifier": "0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6",
+  "aggregator": "0x0000000000000000000000000000000000000000",
+  "counter": "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9",
+  "stylusDirectVerifier": "0x0000000000000000000000000000000000000000",
+  "stylusAggregateVerifier": "0x0000000000000000000000000000000000000000"
+ },
+ "verifier": {
+  "solidity": {
+   "executionGas": 152052,
+   "accepted": true,
+   "transactionEstimateGas": 333010,
+   "calldataBytes": 7876,
+   "calldataGasEthereum": 124804
+  },
+  "solidityUnrolled": {
+   "executionGas": 80338,
+   "accepted": true,
+   "transactionEstimateGas": 333010,
+   "calldataBytes": 7876,
+   "calldataGasEthereum": 124804
+  }
+ },
+ "batch": {
+  "solidity": {
+   "eightCallsOneOperation": {
+    "operations": 1,
+    "calls": 8,
+    "packedOperationBytes": 10176,
+    "signingSeconds": 0.09,
+    "total": {
+     "gasUsed": 465151,
+     "calldataBytes": 10308,
+     "calldataBrotliBytes": 8299,
+     "calldataGas": 137628,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0xf3b5f008db757ea063c4bca0736df0588c0bf002c45efb2d9a1e8cb2ad36ea29",
+      "blockNumber": 12,
+      "gasUsed": 465151,
+      "calldataBytes": 10308,
+      "calldataZeroBytes": 2275,
+      "seconds": 0.04,
+      "calldataBrotliBytes": 8299,
+      "calldataGas": 137628,
+      "floorGas": 365070
+     }
+    ]
+   },
+   "oneCallOneOperation": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 8416,
+    "signingSeconds": 0.09,
+    "total": {
+     "gasUsed": 415953,
+     "calldataBytes": 8548,
+     "calldataBrotliBytes": 8111,
+     "calldataGas": 128116,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0x291bced523492837b6c299b505ae9a7086cde2dfdb5737f67bea59152f353a1c",
+      "blockNumber": 14,
+      "gasUsed": 415953,
+      "calldataBytes": 8548,
+      "calldataZeroBytes": 721,
+      "seconds": 0.03,
+      "calldataBrotliBytes": 8111,
+      "calldataGas": 128116,
+      "floorGas": 341290
+     }
+    ]
+   }
+  },
+  "solidityUnrolled": {
+   "eightCallsOneOperation": {
+    "operations": 1,
+    "calls": 8,
+    "packedOperationBytes": 10176,
+    "signingSeconds": 0.09,
+    "total": {
+     "gasUsed": 368514,
+     "calldataBytes": 10308,
+     "calldataBrotliBytes": 8303,
+     "calldataGas": 137724,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0x27c2481a965c2f7ec9b6736cfc69e68064509b2308e1250aa5395d03c3951c9a",
+      "blockNumber": 16,
+      "gasUsed": 368514,
+      "calldataBytes": 10308,
+      "calldataZeroBytes": 2267,
+      "seconds": 0.03,
+      "calldataBrotliBytes": 8303,
+      "calldataGas": 137724,
+      "floorGas": 365310
+     }
+    ]
+   },
+   "oneCallOneOperation": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 8416,
+    "signingSeconds": 0.09,
+    "total": {
+     "gasUsed": 344227,
+     "calldataBytes": 8548,
+     "calldataBrotliBytes": 8116,
+     "calldataGas": 128128,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0xd2743bc51d1ae45fbd26d639c363d90ab17ab045adfbb86088c9af0a6e68b78f",
+      "blockNumber": 18,
+      "gasUsed": 344227,
+      "calldataBytes": 8548,
+      "calldataZeroBytes": 720,
+      "seconds": 0.03,
+      "calldataBrotliBytes": 8116,
+      "calldataGas": 128128,
+      "floorGas": 341320
+     }
+    ]
+   }
+  }
+ },
+ "batches": [
+  {
+   "operations": 1,
+   "direct:solidity": {
+    "fresh": {
+     "operations": 1,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.09,
+     "total": {
+      "gasUsed": 415989,
+      "calldataBytes": 8548,
+      "calldataBrotliBytes": 8121,
+      "calldataGas": 128152,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0xd2ee818fb7946d51fe16b17459063287b4d9342bba4978df86f04dd42b6977b2",
+       "blockNumber": 20,
+       "gasUsed": 415989,
+       "calldataBytes": 8548,
+       "calldataZeroBytes": 718,
+       "seconds": 0.03,
+       "calldataBrotliBytes": 8121,
+       "calldataGas": 128152,
+       "floorGas": 341380
+      }
+     ]
+    },
+    "active": {
+     "operations": 1,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.09,
+     "total": {
+      "gasUsed": 381825,
+      "calldataBytes": 8548,
+      "calldataBrotliBytes": 8123,
+      "calldataGas": 128188,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x6f3c91f94d61d9ecae49ed9757794ddbb17ca0e1d9d5343746d7c1ab680f611c",
+       "blockNumber": 21,
+       "gasUsed": 381825,
+       "calldataBytes": 8548,
+       "calldataZeroBytes": 715,
+       "seconds": 0.03,
+       "calldataBrotliBytes": 8123,
+       "calldataGas": 128188,
+       "floorGas": 341470
+      }
+     ]
+    }
+   },
+   "direct:solidityUnrolled": {
+    "fresh": {
+     "operations": 1,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.09,
+     "total": {
+      "gasUsed": 344261,
+      "calldataBytes": 8548,
+      "calldataBrotliBytes": 8116,
+      "calldataGas": 128164,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x38693edbf56085030c7e87efc87758b24a2c4bd69b934fe6c5df338743aad06f",
+       "blockNumber": 23,
+       "gasUsed": 344261,
+       "calldataBytes": 8548,
+       "calldataZeroBytes": 717,
+       "seconds": 0.03,
+       "calldataBrotliBytes": 8116,
+       "calldataGas": 128164,
+       "floorGas": 341410
+      }
+     ]
+    },
+    "active": {
+     "operations": 1,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.09,
+     "total": {
+      "gasUsed": 341440,
+      "calldataBytes": 8548,
+      "calldataBrotliBytes": 8123,
+      "calldataGas": 128176,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x38910bcea9c357612c5611be3f200957f217069f9702bc22ffb3d4e3cf45ebc3",
+       "blockNumber": 24,
+       "gasUsed": 341440,
+       "calldataBytes": 8548,
+       "calldataZeroBytes": 716,
+       "seconds": 0.03,
+       "calldataBrotliBytes": 8123,
+       "calldataGas": 128176,
+       "floorGas": 341440
+      }
+     ]
+    }
+   }
+  },
+  {
+   "operations": 8,
+   "direct:solidity": {
+    "fresh": {
+     "operations": 8,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.11,
+     "total": {
+      "gasUsed": 3020154,
+      "calldataBytes": 67684,
+      "calldataBrotliBytes": 63636,
+      "calldataGas": 1021468,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0xc5cf21e3584239f8a87e9ec864609b2e919332799efda10949090867e142e02c",
+       "blockNumber": 26,
+       "gasUsed": 3020154,
+       "calldataBytes": 67684,
+       "calldataZeroBytes": 5123,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 63636,
+       "calldataGas": 1021468,
+       "floorGas": 2574670
+      }
+     ]
+    },
+    "active": {
+     "operations": 8,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.12,
+     "total": {
+      "gasUsed": 2746602,
+      "calldataBytes": 67684,
+      "calldataBrotliBytes": 63554,
+      "calldataGas": 1021516,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0xe9527084a112d31fd4e931cab2b280e87399049844273926b68b90811bf3ab9a",
+       "blockNumber": 27,
+       "gasUsed": 2746602,
+       "calldataBytes": 67684,
+       "calldataZeroBytes": 5119,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 63554,
+       "calldataGas": 1021516,
+       "floorGas": 2574790
+      }
+     ]
+    }
+   },
+   "direct:solidityUnrolled": {
+    "fresh": {
+     "operations": 8,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.15,
+     "total": {
+      "gasUsed": 2573590,
+      "calldataBytes": 67684,
+      "calldataBrotliBytes": 63504,
+      "calldataGas": 1021036,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x8de32762011ea213de438413caaf255eb61553c0bff60b40c0ca54ac775dc2d1",
+       "blockNumber": 29,
+       "gasUsed": 2573590,
+       "calldataBytes": 67684,
+       "calldataZeroBytes": 5159,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 63504,
+       "calldataGas": 1021036,
+       "floorGas": 2573590
+      }
+     ]
+    },
+    "active": {
+     "operations": 8,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.14,
+     "total": {
+      "gasUsed": 2574340,
+      "calldataBytes": 67684,
+      "calldataBrotliBytes": 63488,
+      "calldataGas": 1021336,
+      "transactions": 1
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x47ec06b3ade64abd1d7cea9f91b21b26763e8f6feb81f87dc878f04ad0fbcf46",
+       "blockNumber": 30,
+       "gasUsed": 2574340,
+       "calldataBytes": 67684,
+       "calldataZeroBytes": 5134,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 63488,
+       "calldataGas": 1021336,
+       "floorGas": 2574340
+      }
+     ]
+    }
+   }
+  },
+  {
+   "operations": 16,
+   "direct:solidityUnrolled": {
+    "fresh": {
+     "operations": 16,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.3,
+     "total": {
+      "gasUsed": 5149070,
+      "calldataBytes": 135368,
+      "calldataBrotliBytes": 126998,
+      "calldataGas": 2042828,
+      "transactions": 2
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x4f50b796bf320f0c422402dc6baba69c33125db3ad3a2c97c3f30a192ecb2a5a",
+       "blockNumber": 32,
+       "gasUsed": 3212860,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6378,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 78959,
+       "calldataGas": 1276744,
+       "floorGas": 3212860
+      },
+      {
+       "transactionHash": "0x2e075ac81682c94717b7995b9acdf3f9f6b22e5a5e29e334bbf75425b437fc7f",
+       "blockNumber": 33,
+       "gasUsed": 1936210,
+       "calldataBytes": 50788,
+       "calldataZeroBytes": 3877,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 48039,
+       "calldataGas": 766084,
+       "floorGas": 1936210
+      }
+     ]
+    },
+    "active": {
+     "operations": 16,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.25,
+     "total": {
+      "gasUsed": 5149310,
+      "calldataBytes": 135368,
+      "calldataBrotliBytes": 127225,
+      "calldataGas": 2042924,
+      "transactions": 2
+     },
+     "receipts": [
+      {
+       "transactionHash": "0xe0552a0ec2fe2c8ab1ad865ff1620c77a50123903c17b57bfcdacb9cc51e0e07",
+       "blockNumber": 34,
+       "gasUsed": 3212500,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6390,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79083,
+       "calldataGas": 1276600,
+       "floorGas": 3212500
+      },
+      {
+       "transactionHash": "0x42d3f0beb50ac702427b442628a79026b596f1d8377dcc4a2d9d954adc037fa5",
+       "blockNumber": 35,
+       "gasUsed": 1936810,
+       "calldataBytes": 50788,
+       "calldataZeroBytes": 3857,
+       "seconds": 0.06,
+       "calldataBrotliBytes": 48142,
+       "calldataGas": 766324,
+       "floorGas": 1936810
+      }
+     ]
+    }
+   }
+  },
+  {
+   "operations": 32,
+   "direct:solidityUnrolled": {
+    "fresh": {
+     "operations": 32,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.65,
+     "total": {
+      "gasUsed": 10297150,
+      "calldataBytes": 270736,
+      "calldataBrotliBytes": 253128,
+      "calldataGas": 4085260,
+      "transactions": 4
+     },
+     "receipts": [
+      {
+       "transactionHash": "0xcfca329139b4713f174a3b9b41751da315617ce2790d37582d2f902dfd689b7a",
+       "blockNumber": 38,
+       "gasUsed": 3213220,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6366,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 79063,
+       "calldataGas": 1276888,
+       "floorGas": 3213220
+      },
+      {
+       "transactionHash": "0xf7bae9bd5569a266f277441143670cb96d8823547a65faad950c65fa0ccfd749",
+       "blockNumber": 39,
+       "gasUsed": 3212440,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6392,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79008,
+       "calldataGas": 1276576,
+       "floorGas": 3212440
+      },
+      {
+       "transactionHash": "0xa1e708ec64bea70a7ae0d477a10f1bccbbf44c01c31c9ec914f49bc61da7f544",
+       "blockNumber": 40,
+       "gasUsed": 3211330,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6429,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79048,
+       "calldataGas": 1276132,
+       "floorGas": 3211330
+      },
+      {
+       "transactionHash": "0x6ef61dd89bc60c6b49229d25950198ad0361c1ee80fdc45d0fa7a1ac410f31ad",
+       "blockNumber": 41,
+       "gasUsed": 660160,
+       "calldataBytes": 16996,
+       "calldataZeroBytes": 1356,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 16009,
+       "calldataGas": 255664,
+       "floorGas": 660160
+      }
+     ]
+    },
+    "active": {
+     "operations": 32,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.51,
+     "total": {
+      "gasUsed": 10297660,
+      "calldataBytes": 270736,
+      "calldataBrotliBytes": 252899,
+      "calldataGas": 4085464,
+      "transactions": 4
+     },
+     "receipts": [
+      {
+       "transactionHash": "0xeb304abd34a99227803e8f3d72a8ebabe1cee3919c084c38be7a91bcf1a6d242",
+       "blockNumber": 42,
+       "gasUsed": 3212710,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6383,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 78912,
+       "calldataGas": 1276684,
+       "floorGas": 3212710
+      },
+      {
+       "transactionHash": "0xdd8440b2be467d2579d07282f1ec18c0f43cd979a99ff7bc50cbc16a8f3bce9a",
+       "blockNumber": 43,
+       "gasUsed": 3211600,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6420,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79014,
+       "calldataGas": 1276240,
+       "floorGas": 3211600
+      },
+      {
+       "transactionHash": "0xd92194852bbd4e650e4f3dd8b831d27ed611d2745379c91cd23e7afb62e2e1e5",
+       "blockNumber": 44,
+       "gasUsed": 3212890,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6377,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78958,
+       "calldataGas": 1276756,
+       "floorGas": 3212890
+      },
+      {
+       "transactionHash": "0xea15e201162c76c9d3332cda69959f0f5f4924552da4da274b29978b06a5a2d6",
+       "blockNumber": 45,
+       "gasUsed": 660460,
+       "calldataBytes": 16996,
+       "calldataZeroBytes": 1346,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 16015,
+       "calldataGas": 255784,
+       "floorGas": 660460
+      }
+     ]
+    }
+   }
+  },
+  {
+   "operations": 64,
+   "direct:solidity": {
+    "fresh": {
+     "operations": 64,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.91,
+     "total": {
+      "gasUsed": 24115854,
+      "calldataBytes": 541372,
+      "calldataBrotliBytes": 506577,
+      "calldataGas": 8169748,
+      "transactions": 7
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x8729d9a6b6740951960fd2fcdffb9b17df65e0d84741400af12b291a09e9c935",
+       "blockNumber": 50,
+       "gasUsed": 3764361,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6369,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79110,
+       "calldataGas": 1276852,
+       "floorGas": 3213130
+      },
+      {
+       "transactionHash": "0x45ed7ad8f4fd640c23926fe545fdfc656f49d6314ee63b6ebb514bed5287ff4d",
+       "blockNumber": 51,
+       "gasUsed": 3764049,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6395,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79008,
+       "calldataGas": 1276540,
+       "floorGas": 3212350
+      },
+      {
+       "transactionHash": "0xb449e47eb10eb211a37afdfae254cb637f6e5b3210b035ba74daadacbb36018a",
+       "blockNumber": 52,
+       "gasUsed": 3763941,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6404,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 78943,
+       "calldataGas": 1276432,
+       "floorGas": 3212080
+      },
+      {
+       "transactionHash": "0x0e6ce3f9c4ddb53c04304d6b5a4fde538e63b41ee4e20b539af7ad788ce75fc0",
+       "blockNumber": 53,
+       "gasUsed": 3764037,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6396,
+       "seconds": 0.3,
+       "calldataBrotliBytes": 78952,
+       "calldataGas": 1276528,
+       "floorGas": 3212320
+      },
+      {
+       "transactionHash": "0x51089b40e80a71f56c8c03a53e5d127df2558899db8ea1f0d1ab47709019b979",
+       "blockNumber": 54,
+       "gasUsed": 3763545,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6437,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78958,
+       "calldataGas": 1276036,
+       "floorGas": 3211090
+      },
+      {
+       "transactionHash": "0xe9ec4790159ca65cb1f0c40dca0c0c7ca21418e128de80ba551c5994f797ee74",
+       "blockNumber": 55,
+       "gasUsed": 3763953,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6403,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79106,
+       "calldataGas": 1276444,
+       "floorGas": 3212110
+      },
+      {
+       "transactionHash": "0x913f8106bc54592e64ae6211caa798684c7373995f5cd0ab7248c6dd752551e1",
+       "blockNumber": 56,
+       "gasUsed": 1531968,
+       "calldataBytes": 33892,
+       "calldataZeroBytes": 2613,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 32500,
+       "calldataGas": 510916,
+       "floorGas": 1298290
+      }
+     ]
+    },
+    "active": {
+     "operations": 64,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.96,
+     "total": {
+      "gasUsed": 21928290,
+      "calldataBytes": 541372,
+      "calldataBrotliBytes": 506429,
+      "calldataGas": 8170984,
+      "transactions": 7
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x40e315704f369c90f0fd81860e0515978169099d7d96a7052845d60626ffeb22",
+       "blockNumber": 57,
+       "gasUsed": 3422361,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6369,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78977,
+       "calldataGas": 1276852,
+       "floorGas": 3213130
+      },
+      {
+       "transactionHash": "0xde9a6d345a34c9d89b9cebd2d702b04cf82b96967900b4838313ef6a40b31ef3",
+       "blockNumber": 58,
+       "gasUsed": 3422133,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6388,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79000,
+       "calldataGas": 1276624,
+       "floorGas": 3212560
+      },
+      {
+       "transactionHash": "0x59d5c173760b4aa69f689fdf7f6fb165763d5176cd3246b036636a08ca9c68d5",
+       "blockNumber": 59,
+       "gasUsed": 3421977,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6401,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78941,
+       "calldataGas": 1276468,
+       "floorGas": 3212170
+      },
+      {
+       "transactionHash": "0xe4edb2aeab7fb06471e70390f2c954ebfef6eb048efb1cad341e3fae960155f3",
+       "blockNumber": 60,
+       "gasUsed": 3422253,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6378,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78875,
+       "calldataGas": 1276744,
+       "floorGas": 3212860
+      },
+      {
+       "transactionHash": "0xdc30bb99b2e0af83067f4ee3984267dfa6a59015d2977e0d38068ec2c642a150",
+       "blockNumber": 61,
+       "gasUsed": 3422121,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6389,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79100,
+       "calldataGas": 1276612,
+       "floorGas": 3212530
+      },
+      {
+       "transactionHash": "0xa87cd3c18d70cf17b1a2452c981877baa74424e0161dba316e1cceff96ff6f6e",
+       "blockNumber": 62,
+       "gasUsed": 3422217,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6381,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79015,
+       "calldataGas": 1276708,
+       "floorGas": 3212770
+      },
+      {
+       "transactionHash": "0xa521584bf86dd4e274d215c0b96d7bf193bcb277f85a949dd26e797875ec8404",
+       "blockNumber": 63,
+       "gasUsed": 1395228,
+       "calldataBytes": 33892,
+       "calldataZeroBytes": 2608,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 32521,
+       "calldataGas": 510976,
+       "floorGas": 1298440
+      }
+     ]
+    }
+   },
+   "direct:solidityUnrolled": {
+    "fresh": {
+     "operations": 64,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.83,
+     "total": {
+      "gasUsed": 20570290,
+      "calldataBytes": 541372,
+      "calldataBrotliBytes": 505938,
+      "calldataGas": 8169316,
+      "transactions": 7
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x4e04271a077a9b9c30fef88785cde0a86b7a3e15e62e9c6fb3d74529a457c346",
+       "blockNumber": 68,
+       "gasUsed": 3211780,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6414,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79131,
+       "calldataGas": 1276312,
+       "floorGas": 3211780
+      },
+      {
+       "transactionHash": "0x0ec199954bae97ca6e48b4b36a025f2a25b547341a449bf3620f6ac19c4497b7",
+       "blockNumber": 69,
+       "gasUsed": 3212050,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6405,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78823,
+       "calldataGas": 1276420,
+       "floorGas": 3212050
+      },
+      {
+       "transactionHash": "0xaec445448a5974aaa7896f3a7f646b2e25b88f67e34afc2f7bc1077f7db187de",
+       "blockNumber": 70,
+       "gasUsed": 3211360,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6428,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78945,
+       "calldataGas": 1276144,
+       "floorGas": 3211360
+      },
+      {
+       "transactionHash": "0x3d7b8d4d27ece858819588c189d939952853ee45443d032a251cd000ea2e14b2",
+       "blockNumber": 71,
+       "gasUsed": 3211660,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6418,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79035,
+       "calldataGas": 1276264,
+       "floorGas": 3211660
+      },
+      {
+       "transactionHash": "0x0b005a406aebea291ad8a4784edfef1cc02b2c370a42edcda18b59c1b5ae2d50",
+       "blockNumber": 72,
+       "gasUsed": 3212680,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6384,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78844,
+       "calldataGas": 1276672,
+       "floorGas": 3212680
+      },
+      {
+       "transactionHash": "0x3f729b721367ae3220ef75165a58fda2abeae02f4a100560ce1b5b5d007d4922",
+       "blockNumber": 73,
+       "gasUsed": 3212530,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6389,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78987,
+       "calldataGas": 1276612,
+       "floorGas": 3212530
+      },
+      {
+       "transactionHash": "0x6811a3a5c6dd04f0425c416131d6492f183b93669d39b62cc637dbf026a02b97",
+       "blockNumber": 74,
+       "gasUsed": 1298230,
+       "calldataBytes": 33892,
+       "calldataZeroBytes": 2615,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 32173,
+       "calldataGas": 510892,
+       "floorGas": 1298230
+      }
+     ]
+    },
+    "active": {
+     "operations": 64,
+     "calls": 1,
+     "packedOperationBytes": 8416,
+     "signingSeconds": 0.86,
+     "total": {
+      "gasUsed": 20572120,
+      "calldataBytes": 541372,
+      "calldataBrotliBytes": 506104,
+      "calldataGas": 8170048,
+      "transactions": 7
+     },
+     "receipts": [
+      {
+       "transactionHash": "0x449026165af10bd0f7b4ad28c21d10338dc6d35b08abf9f6a233f865414a0648",
+       "blockNumber": 75,
+       "gasUsed": 3211780,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6414,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78981,
+       "calldataGas": 1276312,
+       "floorGas": 3211780
+      },
+      {
+       "transactionHash": "0x09fc11200c0b448fb6ddd5a0d67793666b888616e554e9fa444fc4ba80e06bca",
+       "blockNumber": 76,
+       "gasUsed": 3212170,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6401,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78860,
+       "calldataGas": 1276468,
+       "floorGas": 3212170
+      },
+      {
+       "transactionHash": "0xa31930c30544d59e3206e2da03c8977f991a14614284b3181c7aad12299c39ca",
+       "blockNumber": 77,
+       "gasUsed": 3211870,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6411,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78956,
+       "calldataGas": 1276348,
+       "floorGas": 3211870
+      },
+      {
+       "transactionHash": "0xc4bf091e1895562eedfecc7986745663cea5f7638f823c6f55f25d25f55a64df",
+       "blockNumber": 78,
+       "gasUsed": 3213280,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6364,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79005,
+       "calldataGas": 1276912,
+       "floorGas": 3213280
+      },
+      {
+       "transactionHash": "0xc921799b1669b2cf5f6387348f2bb2000b587445dc518173661e0e90fd4e189c",
+       "blockNumber": 79,
+       "gasUsed": 3212020,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6406,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 79018,
+       "calldataGas": 1276408,
+       "floorGas": 3212020
+      },
+      {
+       "transactionHash": "0x90d78e3a2347115f4350b43797f6e89b0b74602a7c3b49097d1aa486578b7326",
+       "blockNumber": 80,
+       "gasUsed": 3212800,
+       "calldataBytes": 84580,
+       "calldataZeroBytes": 6380,
+       "seconds": 0.29,
+       "calldataBrotliBytes": 78911,
+       "calldataGas": 1276720,
+       "floorGas": 3212800
+      },
+      {
+       "transactionHash": "0x9d79be35aaa3700dda950acf906555ca21082df2c942d6ce77cdd2040ba091d2",
+       "blockNumber": 81,
+       "gasUsed": 1298200,
+       "calldataBytes": 33892,
+       "calldataZeroBytes": 2616,
+       "seconds": 0.04,
+       "calldataBrotliBytes": 32373,
+       "calldataGas": 510880,
+       "floorGas": 1298200
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

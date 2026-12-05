@@ -1,0 +1,17 @@
+[package]
+name = "lean-sphincs-stylus-guest-export"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+aggregation = { git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }
+hex = "0.4.3"
+serde_json = "1.0"
+pcs = { package = "stable_pcs", git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }
+primitives = { package = "stable_primitives", git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }
+parallel = { package = "stable_parallel", git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }
+upstream_verifier = { package = "verifier", git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }
+verifier = { path = "../../.local/stylus-verifier" }

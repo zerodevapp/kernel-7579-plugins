@@ -1,0 +1,30 @@
+{
+    "lean_sphincs": {
+        "repository": "https://github.com/leanEthereum/leanVM",
+        "revision": "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb",
+        "source": "crates/lean_sphincs/src",
+        "scheme": "Keccak-256, n=16, FORS 24x10, WOTS+C w=2, hypertree 8/8/10",
+        "signature_bytes": 7740,
+        "git_blobs": {
+            "lib.rs": "eab424b05e7a2646a6cd4c37a6dc6377ac2be332",
+            "scheme.rs": "0844f6107ea33a08fbb680a8e537a0c170907eb3",
+            "hash.rs": "c3c84e888bd38a899bbf50cc5a95c533a5ae909b",
+            "fors.rs": "37db00ec01a139e6a59e2fe5fb5ca1eefd46d4e6",
+            "wots.rs": "a3c1b545b76e7a88b5f6d8397643a1afbf7ed612"
+        },
+        "fixture_sha256": {
+            "test/fixtures/lean_sphincs_known_answer.hex": "23b5637e7f8753607b50d673c80de4561eea54c75aea92d2674d2f011a136b81",
+            "test/fixtures/lean_sphincs_reference_cases.bin": "28bc61676449ce4f82baa11456fa1669aeedfb8de7228916fc4a1cb3dd1c038e"
+        }
+    },
+    "aggregate_integration_reference": {
+        "repository": "https://github.com/zerodevapp/project-sphincs",
+        "revision": "f72f7d6e57393b61b0fc4511c927471484178067",
+        "backend": "stylus/aggregate-verifier",
+        "kernel_revision": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
+        "entry_point_revision": "b36a1ed52ae00da6f8a4c8d50181e2877e4fa410",
+        "lean_vm_revision": "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb",
+        "guest_iv": "1e2ebbeb81707552d1105b08c67fb663d162bfb4b416a03b39f8f93b375dc5dc",
+        "guest_whir_root": "5cfa4a84b234d93144c90ec6c1a67d8db393261ccf6727c4b4c543abeff113ed"
+    }
+}

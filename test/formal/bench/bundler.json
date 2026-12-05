@@ -1,0 +1,100 @@
+{
+ "solidity": {
+  "chain": {
+   "client": "anvil/v1.9.0",
+   "hardFork": "osaka"
+  },
+  "operation": {
+   "sender": "0x3699208E2c3193e8b0CF3A7f6F1f354dFF939f4a",
+   "packedBytes": 8416,
+   "signatureEnvelopeBytes": 7776,
+   "verificationGasLimit": 450000,
+   "callGasLimit": 90000,
+   "preVerificationGas": 250000,
+   "maxFeePerGas": 5069610900,
+   "maxPriorityFeePerGas": 1267402725
+  },
+  "canonicalMempool": {
+   "rule": "ERC-7562 LIM-010: a packed, ABI-encoded UserOperation MUST not exceed 8192 bytes",
+   "packedBytes": 8416,
+   "limit": 8192,
+   "admitted": false,
+   "verificationGasLimit": 450000,
+   "verificationGasMaximum": 500000,
+   "how": "measured on the operation the bundler below accepted; no canonical-mempool bundler was run"
+  },
+  "privateBundler": {
+   "bundler": "pimlicolabs/alto",
+   "revision": "2fef849bce646e8139846d5ff0cc0c5b4612db7f",
+   "safeMode": false,
+   "bundlerEstimate": {
+    "preVerificationGas": 183882,
+    "verificationGasLimit": 192605,
+    "callGasLimit": 30971,
+    "paymasterVerificationGasLimit": 0,
+    "paymasterPostOpGasLimit": 0
+   },
+   "sendUserOperation": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": "0xac1d914047582fe6964bf6f65ad924d46539f633233b5f84a47d1beaa2ef34dd"
+   },
+   "included": {
+    "success": true,
+    "actualGasUsed": 503836,
+    "transactionHash": "0xd4b68aab765935fd3ffa7c1e67f38ed7234897dee005df05627fecfb8614115c",
+    "transactionGasUsed": 413804
+   },
+   "counterAfter": 1
+  }
+ },
+ "solidityUnrolled": {
+  "chain": {
+   "client": "anvil/v1.9.0",
+   "hardFork": "osaka"
+  },
+  "operation": {
+   "sender": "0x1Eb96D853956c53fE40a261D20688a44ddb652bc",
+   "packedBytes": 8416,
+   "signatureEnvelopeBytes": 7776,
+   "verificationGasLimit": 450000,
+   "callGasLimit": 90000,
+   "preVerificationGas": 250000,
+   "maxFeePerGas": 5069610900,
+   "maxPriorityFeePerGas": 1267402725
+  },
+  "canonicalMempool": {
+   "rule": "ERC-7562 LIM-010: a packed, ABI-encoded UserOperation MUST not exceed 8192 bytes",
+   "packedBytes": 8416,
+   "limit": 8192,
+   "admitted": false,
+   "verificationGasLimit": 450000,
+   "verificationGasMaximum": 500000,
+   "how": "measured on the operation the bundler below accepted; no canonical-mempool bundler was run"
+  },
+  "privateBundler": {
+   "bundler": "pimlicolabs/alto",
+   "revision": "2fef849bce646e8139846d5ff0cc0c5b4612db7f",
+   "safeMode": false,
+   "bundlerEstimate": {
+    "preVerificationGas": 183882,
+    "verificationGasLimit": 144998,
+    "callGasLimit": 30971,
+    "paymasterVerificationGasLimit": 0,
+    "paymasterPostOpGasLimit": 0
+   },
+   "sendUserOperation": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": "0x803546e9fb3dd774e39e92a81000c9599946302b142ec28c0c1fddadf13c7602"
+   },
+   "included": {
+    "success": true,
+    "actualGasUsed": 432167,
+    "transactionHash": "0x7f8c2f9dcdf03239b896ae76ace9cf8d7f6231850c0e52ad632f6818b934aa8d",
+    "transactionGasUsed": 342075
+   },
+   "counterAfter": 1
+  }
+ }
+}

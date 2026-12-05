@@ -1,0 +1,25 @@
+[package]
+name = "lean-sphincs-aggregate-verifier-stylus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+export-abi = ["stylus-sdk/export-abi"]
+contract-client-gen = []
+
+[dependencies]
+verifier = { path = "../../.local/stylus-verifier" }
+stylus-sdk = { git = "https://github.com/OffchainLabs/stylus-sdk-rs.git", rev = "76f8b055ec0bf421edd542b164dc2917c9e4e0bd" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
