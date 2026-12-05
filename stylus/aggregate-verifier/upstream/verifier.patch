@@ -1,0 +1,204 @@
+--- a/src/bytecode.rs
++++ b/src/bytecode.rs
+@@ -10,21 +10,21 @@
+ /// The stacked bytecode multilinear, prepared to be evaluated, and the Fiat-Shamir IV it gives every transcript.
+ ///
+ /// The multilinear is fixed while the points vary, so its values on the hypercube are grouped once (`blocks`).
+-#[derive(Clone, Debug)]
+-pub struct Bytecode {
++pub struct Bytecode<'a> {
+     len: usize,
+     pub(crate) fiat_shamir_iv: Digest,
+     /// The values cut into blocks of `2^BLOCK_LOG` consecutive ones: a block's index is the high coordinates, a
+     /// position within it the low ones. For each block, every distinct nonzero value, with the positions where it
+     /// occurs; zeros are left out.
+     blocks: Vec<Vec<(K, Vec<u16>)>>,
++    opening: Option<&'a dyn Fn(&[E]) -> Result<E, VerifierError>>,
+ }
+
+ /// How many low coordinates one block of [`Bytecode::evaluate`] spans: their eq table stays in cache.
+ const BLOCK_LOG: usize = 14;
+ const _: () = assert!(BLOCK_LOG <= u16::BITS as usize, "a position within a block is a u16");
+
+-impl Bytecode {
++impl<'a> Bytecode<'a> {
+     /// The Fiat-Shamir IV every transcript of this program starts from.
+     pub fn fiat_shamir_iv(&self) -> [u8; 32] {
+         self.fiat_shamir_iv.0
+@@ -63,6 +63,26 @@
+             len: stacked_bytecode.len(),
+             fiat_shamir_iv,
+             blocks,
++            opening: None,
++        })
++    }
++
++    /// Use a fixed bytecode's IV and an authenticated evaluation provider.
++    /// The caller must enforce the evaluator's binding to this exact program.
++    pub fn from_fixed_program(
++        len: usize,
++        fiat_shamir_iv: [u8; 32],
++        opening: &'a dyn Fn(&[E]) -> Result<E, VerifierError>,
++    ) -> Result<Self, VerifierError> {
++        require(
++            len.is_power_of_two() && (BUS_BITS..=MAX_LOG_BYTECODE + BUS_BITS).contains(&(len.trailing_zeros() as usize)),
++            VerifierError::BytecodeShape,
++        )?;
++        Ok(Self {
++            len,
++            fiat_shamir_iv: Digest(fiat_shamir_iv),
++            blocks: Vec::new(),
++            opening: Some(opening),
+         })
+     }
+
+@@ -83,6 +103,9 @@
+             point.len() < 64 && self.len == 1 << point.len(),
+             VerifierError::MultilinearSize,
+         )?;
++        if let Some(opening) = self.opening {
++            return opening(point);
++        }
+         let (low, high) = point.split_at(point.len().min(BLOCK_LOG));
+         let (low_weights, high_weights) = (eq_kernel(low), eq_kernel(high));
+         let block_value = |block: &Vec<(K, Vec<u16>)>| {
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -95,7 +95,7 @@
+ pub struct Layout<'a> {
+     pub log_memory: usize,
+     pub log_bytecode: usize,
+-    pub bytecode: &'a Bytecode,
++    pub bytecode: &'a Bytecode<'a>,
+     pub tables: Vec<Table>,
+     pub push: Vec<BusBlock>,
+     pub pull: Vec<BusBlock>,
+@@ -598,7 +598,7 @@
+ }
+
+ pub fn build_layout<'a>(
+-    bytecode: &'a Bytecode,
++    bytecode: &'a Bytecode<'a>,
+     log_memory: u64,
+     table_rows: &[u64],
+ ) -> Result<Layout<'a>, VerifierError> {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39,7 +39,7 @@
+
+ // What the provers and the aggregation's guest constants and witness read of the protocol.
+ pub use bus::{N_TREES as N_BUS_TREES, bus_grinding_bits};
+-pub use hash::Digest;
++pub use hash::{Digest, keccak_hash};
+ pub use multilinear::stack_offsets;
+ pub use whir::{Subspace, WhirConfig, derive_config, subspace_roots};
+
+@@ -189,14 +189,14 @@
+ }
+
+ /// Verify that `proof` shows an execution of `bytecode` (the stacked bytecode multilinear) on the 256-bit `public_input`.
+-pub fn verify_execution(bytecode: &Bytecode, public_input: &[u8; 32], proof: &Proof) -> Result<Summary, VerifierError> {
++pub fn verify_execution(bytecode: &Bytecode<'_>, public_input: &[u8; 32], proof: &Proof) -> Result<Summary, VerifierError> {
+     walk(bytecode, public_input, proof, true)
+ }
+
+ /// NOT a verification: the [`Summary`] of `proof`, read out without checking it. An invalid proof is accepted.
+ ///
+ /// For a prover that reads its guest's witness out of a proof the guest then verifies in full. It walks the same transcript as [`verify_execution`] and leaves out every check: the sumcheck, GKR, constraint, Keccak and WHIR terminal identities, the bus count's nonzero check, the proof of work, the bytecode evaluation and the Merkle roots. It still fails on a proof it cannot walk: announced sizes out of range, a stream or openings of the wrong length or shape, a Merkle path at a position the protocol did not open.
+-pub fn replay_unchecked(bytecode: &Bytecode, public_input: &[u8; 32], proof: &Proof) -> Result<Summary, VerifierError> {
++pub fn replay_unchecked(bytecode: &Bytecode<'_>, public_input: &[u8; 32], proof: &Proof) -> Result<Summary, VerifierError> {
+     walk(bytecode, public_input, proof, false)
+ }
+
+@@ -255,7 +255,39 @@
+     Ok(())
+ }
+
+-fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &Proof, checked: bool) -> Result<Summary, VerifierError> {
++/// Authenticate evaluations of a publicly fixed K-valued multilinear with its expected WHIR root.
++    /// The caller binds every point and value into the separate transcript public input.
++pub fn verify_fixed_openings(
++    fiat_shamir_iv: Digest,
++    statement: Digest,
++    expected_root: Digest,
++    log_len: usize,
++    log_inv_rate: usize,
++    openings: &[(&[E], E)],
++    proof: &Proof,
++) -> Result<(), VerifierError> {
++    require(
++        (1..=2).contains(&openings.len()) && openings.iter().all(|(point, _)| point.len() == log_len),
++        VerifierError::BytecodeShape,
++    )?;
++    let mut transcript = Transcript::new(proof, fiat_shamir_iv, statement, true);
++    let halves = transcript.next_scalars(2)?;
++    let root = Digest::from_halves(halves[0], halves[1]);
++    require(root == expected_root, VerifierError::BytecodeValue)?;
++    let ood = read_ood(&mut transcript, log_len, OOD_GRINDING_BITS)?;
++    // Match stack_open::open for an empty set of ring-switched claims.
++    transcript.grind_check(BATCH_GRINDING_BITS)?;
++    transcript.samples(16);
++    let mut claims: Vec<StackClaim> = openings.iter().map(|&(point, value)| {
++        let basis: Box<dyn Fn(&[E]) -> E> = Box::new(move |x| eq_eval(point, x));
++        (basis, value)
++    }).collect();
++    claims.push(ood);
++    verify_stacked_opening(&mut transcript, root, log_len, log_inv_rate, &claims)?;
++    transcript.finish()
++}
++
++fn walk(bytecode: &Bytecode<'_>, public_input: &[u8; 32], proof: &Proof, checked: bool) -> Result<Summary, VerifierError> {
+     let public_input = Digest(*public_input);
+     let mut transcript = Transcript::new(proof, bytecode.fiat_shamir_iv, public_input, checked);
+
+--- a/src/hash.rs
++++ b/src/hash.rs
+@@ -4,6 +4,7 @@
+
+ pub const STATE_LANES: usize = 25;
+ /// The sponge rate in bytes.
++#[cfg(not(target_arch = "wasm32"))]
+ const RATE: usize = 136;
+ pub const ROUNDS: usize = 24;
+
+@@ -46,6 +47,7 @@
+     }
+     pi
+ };
++#[cfg(not(target_arch = "wasm32"))]
+ pub fn keccak_f(a: &mut [u64; STATE_LANES]) {
+     for rc in KECCAK_RC {
+         // Row by row, so every index is a constant: an index computed per lane vectorizes to gathers.
+@@ -67,6 +69,11 @@
+     }
+ }
+
++// Same upstream Keccak-f, using leanVM's optimized scalar backend in Nitro.
++#[cfg(target_arch = "wasm32")]
++pub use keccak256::keccak_f;
++
++#[cfg(not(target_arch = "wasm32"))]
+ fn xor_block(state: &mut [u64; STATE_LANES], block: &[u8; RATE]) {
+     for (lane, word) in state.iter_mut().zip(block.as_chunks::<8>().0) {
+         *lane ^= u64::from_le_bytes(*word);
+@@ -75,6 +82,7 @@
+
+ /// Keccak-256 of `data`: 136-byte blocks, the last holding the remaining 0 to 135 bytes and the padding
+ /// `0x01 ‖ 0^* ‖ 0x80`.
++#[cfg(not(target_arch = "wasm32"))]
+ pub fn keccak_hash(data: &[u8]) -> Digest {
+     let mut state = [0u64; STATE_LANES];
+     let (blocks, tail) = data.as_chunks::<RATE>();
+@@ -93,6 +101,12 @@
+         *bytes = lane.to_le_bytes();
+     }
+     Digest(value)
++}
++
++/// Full Keccak-256 hashes are computed by Nitro; the transcript uses raw Keccak-f.
++#[cfg(target_arch = "wasm32")]
++pub fn keccak_hash(data: &[u8]) -> Digest {
++    Digest(alloy_primitives::keccak256(data).0)
+ }
+
+ /// 256 bits

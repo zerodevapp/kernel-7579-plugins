@@ -1,0 +1,11 @@
+[package]
+name = "verifier"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+alloy-primitives = { version = "=1.7.3", default-features = false, features = ["native-keccak"] }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM.git", rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb" }

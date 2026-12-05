@@ -15,6 +15,7 @@ Solidity builds in `src/`. The aggregator's heap sort is proved here too, on a t
 | `LeanSphincs/VerifierSpec.lean` | leanSPHINCS verification as a function, with no memory and no state |
 | `LeanSphincs/VerifierProofs.lean` | The verifier contract computes that function |
 | `VerifierSpecCheck.lean` | Runs the specification and the contract's model on the natively judged vectors |
+| `LeanSphincs/Authorization.lean` | The chain from an executed operation to a signature, with every assumption outside Lean named |
 | `LeanSphincs/HeapSort.lean` | The aggregator's heap sort, transcribed, and its correctness for every batch size |
 | `LeanSphincs/Witness.lean` | The validator and signer models run on concrete worlds: every answer the theorems speak of is reached |
 | `LeanSphincs/Kit.lean`, `LeanSphincs/Memory.lean`, `LeanSphincs/VerifierKit.lean` | Lemmas the proofs share |
@@ -91,6 +92,23 @@ and every theorem would hold vacuously.
 
 Every theorem depends only on Lean's standard axioms (`propext`, `Classical.choice`,
 `Quot.sound`); there is no `sorry` and no `native_decide`.
+
+### Authorization, end to end
+
+`LeanSphincs/Authorization.lean` states what "the EntryPoint executed this operation" needs
+in order to imply "a signature by the account's installed key exists over this operation".
+The validator's part is `validateUserOp_result`, proved about its code. Every other link is a
+named hypothesis, listed in the file with the evidence there is for it.
+
+| Theorem | Statement |
+|---|---|
+| `Authorization.aggregated` | The validator's answer names the batch's aggregator, the aggregator's statement holds the operation's claim, and a sound aggregate verifier accepted the statement. Then the asking account is the operation's sender, has a key installed, and a signature by that key over the operation's digest exists. |
+| `Authorization.direct` | The validator answers 0 and the contract at its verifier's address computes leanSPHINCS verification. Then the operation carries a signature by the sender's installed key over its digest. |
+
+Kernel, the EntryPoint and the aggregator are not modeled in Lean, so the hypotheses about
+them are assumptions here, tested in `../test/integration/` and checked by the Z3 and Halmos
+work in `../test/formal/`. The aggregate verifier's soundness is the largest of them; see
+`../test/formal/README.md`.
 
 ### The verifier
 

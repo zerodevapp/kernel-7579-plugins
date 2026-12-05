@@ -24,17 +24,25 @@ interface IKernelFactory {
 /// @dev The real Kernel, from creation code compiled by its own repository at the revision in
 /// `upstream.lock` (`test/formal/generate_lean_sphincs_kernel_fixture.py kernel`).
 library KernelLib {
-    function deployFactory(Vm vm, IEntryPoint entryPoint) internal returns (IKernelFactory) {
-        address implementation = _create(vm, "KernelUUPS", abi.encode(entryPoint));
-        // The factory only requires code at its second implementation, which `deploy` never uses.
-        return IKernelFactory(_create(vm, "KernelFactory", abi.encode(implementation, implementation)));
+    /// Creation code of Kernel's UUPS implementation for `entryPoint`.
+    function implementationCreationCode(Vm vm, IEntryPoint entryPoint) internal view returns (bytes memory) {
+        return _code(vm, "KernelUUPS", abi.encode(entryPoint));
     }
 
-    function _create(Vm vm, string memory name, bytes memory arguments) private returns (address deployed) {
-        bytes memory code = bytes.concat(
+    function deployFactory(Vm vm, IEntryPoint entryPoint) internal returns (IKernelFactory) {
+        address implementation = _create(implementationCreationCode(vm, entryPoint));
+        // The factory only requires code at its second implementation, which `deploy` never uses.
+        return IKernelFactory(_create(_code(vm, "KernelFactory", abi.encode(implementation, implementation))));
+    }
+
+    function _code(Vm vm, string memory name, bytes memory arguments) private view returns (bytes memory) {
+        return bytes.concat(
             vm.parseBytes(string.concat("0x", vm.readFile(string.concat("test/fixtures/kernel/", name, ".hex")))),
             arguments
         );
+    }
+
+    function _create(bytes memory code) private returns (address deployed) {
         assembly ("memory-safe") {
             deployed := create(0, add(code, 32), mload(code))
         }

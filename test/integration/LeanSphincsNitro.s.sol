@@ -9,6 +9,7 @@ import {Install, IKernel, IKernelFactory, KernelLib} from "test/utils/KernelLib.
 import {ILeanSphincsVerifier} from "src/interfaces/ILeanSphincsVerifier.sol";
 import {ILeanSphincsAggregateVerifier} from "src/interfaces/ILeanSphincsAggregateVerifier.sol";
 import {LeanSphincsEncoding as Encoding} from "src/utils/LeanSphincsEncoding.sol";
+import {LeanSphincsVerifierEVM} from "src/utils/LeanSphincsVerifierEVM.sol";
 import {LeanSphincsAggregator} from "src/aggregators/LeanSphincsAggregator.sol";
 import {LeanSphincsValidator} from "src/validators/LeanSphincsValidator.sol";
 import {LeanSphincsSigner} from "src/signers/LeanSphincsSigner.sol";
@@ -70,6 +71,51 @@ contract LeanSphincsNitro is Script {
         console.log("deployment", vm.toString(abi.encode(d)));
     }
 
+    /// Deployment binding: what is on the chain is what this repository and the pinned Kernel
+    /// build, configured as `deploy` configures it. Reverts on the first difference.
+    /// `deployer` created the aggregator, which keeps it as its stake controller.
+    function binding(bytes calldata deployment, address direct, address aggregate, address deployer) external {
+        Deployment memory d = abi.decode(deployment, (Deployment));
+        ILeanSphincsVerifier v = ILeanSphincsVerifier(direct);
+        // The EntryPoint's address is the CREATE2 address of its creation code.
+        require(address(d.entryPoint) == ENTRYPOINT_0_9 && ENTRYPOINT_0_9.code.length != 0, "entry point");
+
+        vm.prank(deployer);
+        address aggregator =
+            address(new LeanSphincsAggregator(d.entryPoint, v, ILeanSphincsAggregateVerifier(aggregate)));
+        require(aggregator.codehash == address(d.aggregator).codehash, "aggregator code");
+        require(
+            address(new LeanSphincsValidator(v, address(d.aggregator))).codehash == address(d.validator).codehash,
+            "validator code"
+        );
+        require(
+            address(new LeanSphincsSigner(v, address(d.aggregator))).codehash == address(d.signer).codehash,
+            "signer code"
+        );
+
+        // Both accounts are proxies of the pinned Kernel implementation for this EntryPoint.
+        bytes32 slot = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+        address implementation = address(uint160(uint256(vm.load(address(d.rootAccount), slot))));
+        require(implementation == address(uint160(uint256(vm.load(address(d.permissionAccount), slot)))), "proxies");
+        // Kernel's code holds its own address and a domain separator made from it, so run the
+        // pinned creation code at the implementation's address and compare what it returns.
+        bytes32 deployed = implementation.codehash;
+        vm.etch(implementation, KernelLib.implementationCreationCode(vm, d.entryPoint));
+        (bool created, bytes memory runtime) = implementation.call("");
+        require(created && deployed == keccak256(runtime), "Kernel code");
+        vm.etch(implementation, runtime);
+        require(address(d.rootAccount).codehash == address(d.permissionAccount).codehash, "proxy code");
+
+        // The accounts' roots and keys.
+        require(d.rootAccount.root() == bytes21(abi.encodePacked(bytes1(0x01), address(d.validator))), "root");
+        require(d.permissionAccount.root() == bytes21(abi.encodePacked(bytes1(0x02), PERMISSION)), "permission");
+        (bytes32 key, bool installed) = d.validator.keyOf(address(d.rootAccount));
+        require(installed && key == d.rootKey, "root key");
+        (key, installed) = d.signer.keyOf(address(d.permissionAccount), PERMISSION);
+        require(installed && key == d.permissionKey, "permission key");
+        console.log("bound", vm.toString(abi.encode(implementation.codehash, aggregator.codehash)));
+    }
+
     function _operations(Deployment memory d) private view returns (PackedUserOperation[] memory ops) {
         ops = new PackedUserOperation[](2);
         ops[0] = KernelOps.operation(d.entryPoint, d.counter, d.rootAccount, 1, Encoding.compact(d.rootKey));
@@ -119,5 +165,82 @@ contract LeanSphincsNitro is Script {
         console.log("aggregator", vm.toString(address(d.aggregator)));
         console.log("rootAccount", vm.toString(address(d.rootAccount)));
         console.log("permissionAccount", vm.toString(address(d.permissionAccount)));
+    }
+}
+
+/// @dev Many root-validator Kernel accounts, for `test/formal/bench_lean_sphincs_aggregation.py`.
+/// Like `LeanSphincsNitro`, it only creates contracts and prints calldata.
+contract LeanSphincsAggregationBench is Script {
+    address payable internal constant BENEFICIARY = payable(address(0xFEE));
+
+    struct Deployment {
+        IEntryPoint entryPoint;
+        LeanSphincsAggregator aggregator;
+        Counter counter;
+        address evmVerifier;
+        IKernel[] accounts;
+        bytes32[] keys;
+    }
+
+    function deploy(bytes32[] calldata keys, address direct, address aggregate) external {
+        Deployment memory d;
+        d.keys = keys;
+        d.accounts = new IKernel[](keys.length);
+        d.entryPoint = IEntryPoint(ENTRYPOINT_0_9);
+
+        vm.startBroadcast();
+        if (ENTRYPOINT_0_9.code.length == 0) EntryPointLib.deploy();
+        IKernelFactory factory = KernelLib.deployFactory(vm, d.entryPoint);
+        d.aggregator = new LeanSphincsAggregator(
+            d.entryPoint, ILeanSphincsVerifier(direct), ILeanSphincsAggregateVerifier(aggregate)
+        );
+        address validator = address(new LeanSphincsValidator(ILeanSphincsVerifier(direct), address(d.aggregator)));
+        d.counter = new Counter();
+        d.evmVerifier = address(new LeanSphincsVerifierEVM());
+        Install[] memory packages = new Install[](1);
+        for (uint256 i; i < keys.length; ++i) {
+            packages[0] = Install(1, validator, abi.encodePacked(keys[i]), "");
+            d.accounts[i] = factory.deploy(packages, i);
+            d.entryPoint.depositTo{value: 0.2 ether}(address(d.accounts[i]));
+        }
+        vm.stopBroadcast();
+
+        console.log("deployment", vm.toString(abi.encode(d)));
+    }
+
+    function _operations(Deployment memory d, uint256 count) private view returns (PackedUserOperation[] memory ops) {
+        ops = new PackedUserOperation[](count);
+        for (uint256 i; i < count; ++i) {
+            ops[i] = KernelOps.operation(d.entryPoint, d.counter, d.accounts[i], 1, Encoding.compact(d.keys[i]));
+        }
+    }
+
+    /// The claims of the first `count` accounts' next operations, their digests in account
+    /// order, and the aggregated batch.
+    function batch(bytes calldata deployment, uint256 count, bytes calldata proof) external view {
+        Deployment memory d = abi.decode(deployment, (Deployment));
+        PackedUserOperation[] memory ops = _operations(d, count);
+        bytes memory digests;
+        for (uint256 i; i < count; ++i) {
+            digests = bytes.concat(digests, Encoding.userOpDigest(d.entryPoint.getUserOpHash(ops[i])));
+        }
+        IEntryPoint.UserOpsPerAggregator[] memory groups = new IEntryPoint.UserOpsPerAggregator[](1);
+        groups[0] = IEntryPoint.UserOpsPerAggregator(ops, d.aggregator, proof);
+        console.log("claims", vm.toString(d.aggregator.claimsFor(ops)));
+        console.log("digests", vm.toString(digests));
+        console.log("keys", vm.toString(abi.encodePacked(d.keys)));
+        console.log("aggregated", vm.toString(abi.encodeCall(IEntryPoint.handleAggregatedOps, (groups, BENEFICIARY))));
+        console.log("entryPoint", vm.toString(address(d.entryPoint)));
+        console.log("evmVerifier", vm.toString(d.evmVerifier));
+    }
+
+    /// The same operations, each carrying its own signature, for `handleOps`.
+    function direct(bytes calldata deployment, bytes[] calldata signatures) external view {
+        Deployment memory d = abi.decode(deployment, (Deployment));
+        PackedUserOperation[] memory ops = _operations(d, signatures.length);
+        for (uint256 i; i < ops.length; ++i) {
+            ops[i].signature = abi.encodePacked(Encoding.PROFILE, Encoding.DIRECT, d.keys[i], signatures[i]);
+        }
+        console.log("handleOps", vm.toString(abi.encodeCall(IEntryPoint.handleOps, (ops, BENEFICIARY))));
     }
 }

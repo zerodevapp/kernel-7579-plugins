@@ -30,3 +30,5 @@ open LeanSphincs
 #print axioms HeapSort.sort_perm
 #print axioms HeapSort.sort_pairwise
 #print axioms HeapSort.sort_canonical
+#print axioms Authorization.aggregated
+#print axioms Authorization.direct

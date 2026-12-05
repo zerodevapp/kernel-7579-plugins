@@ -15,3 +15,4 @@ import LeanSphincs.VerifierSpec
 import LeanSphincs.VerifierKit
 import LeanSphincs.VerifierProofs
 import LeanSphincs.HeapSort
+import LeanSphincs.Authorization

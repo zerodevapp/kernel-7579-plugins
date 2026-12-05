@@ -59,6 +59,14 @@ def build(project):
     return project / "target/release/sphincs", exporter / "target/release/lean-sphincs-stylus-guest-export"
 
 
+def check_copy(project):
+    """The Stylus crates in this repository are the pinned checkout's, byte for byte."""
+    files = subprocess.check_output(["git", "ls-files", "stylus"], cwd=project, text=True).split()
+    different = [name for name in files if (ROOT / name).read_bytes() != (project / name).read_bytes()]
+    if not files or different:
+        raise ValueError(f"stylus/ differs from the pinned project-sphincs: {different}")
+
+
 def check_guest(project, reference, exporter):
     """The backend's constants are the pinned guest: its IV, and the WHIR root of its bytecode.
 
@@ -78,6 +86,7 @@ def prove_and_check(project, reference, signatures):
 
     Returns the claims and the proof exactly as the backend accepted them."""
     prover, exporter = build(project)
+    check_copy(project)
     check_guest(project, reference, exporter)
     native = request(prover, "prove", {"signatures": signatures, "threads": 2})
     proof = {field: native[field] for field in ("claims", "proof")}

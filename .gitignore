@@ -26,3 +26,8 @@ log/
 coverage_*.log
 scratch_*.log
 scratch_*.txt
+
+# Stylus: fetched upstreams, the patched verifier, build output
+.upstream/
+.local/
+stylus/*/target/

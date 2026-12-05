@@ -99,6 +99,12 @@ def main():
         verifiers["direct-verifier"]["address"], verifiers["aggregate-verifier"]["address"], broadcast=True,
     )["deployment"]
 
+    # What was deployed is what this repository and the pinned Kernel build.
+    bound = forge_script(
+        "binding(bytes,address,address,address)", deployment,
+        verifiers["direct-verifier"]["address"], verifiers["aggregate-verifier"]["address"], sender,
+    )["bound"]
+
     # A proof of exactly the claims the accounts make, accepted by the backend's Rust core.
     statement = bytes.fromhex(forge_script("calls(bytes,bytes)", deployment, "0x")["claims"][2:])
     signatures = []
@@ -160,6 +166,7 @@ def main():
         "verifiers": verifiers,
         "contracts": {name: calls[name] for name in ("entryPoint", "aggregator", "counter", "rootAccount", "permissionAccount")}
         | {"aggregatorCodeKeccak256": code_hash(calls["aggregator"]), "kernelAccountCodeKeccak256": code_hash(calls["rootAccount"])},
+        "kernelImplementationAndAggregatorCodeHashes": bound,
         "claims": "0x" + claims.hex(),
         "proof": {"bytes": len(proof), "sha256": hashlib.sha256(proof).hexdigest(), "locator": locator,
                   "stagingTransactions": staged["transactions"], "stagingGas": staged["stagingGas"]},
