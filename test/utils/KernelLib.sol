@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Vm} from "forge-std/Vm.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 /// @dev Kernel's `Install`: `internalData` is Kernel's own configuration for the module.
 struct Install {
@@ -15,6 +16,10 @@ struct Install {
 interface IKernel {
     function execute(bytes32 mode, bytes calldata executionData) external payable;
     function root() external view returns (bytes21);
+    function validateUserOp(PackedUserOperation calldata op, bytes32 userOpHash, uint256 missingAccountFunds)
+        external
+        payable
+        returns (uint256);
 }
 
 interface IKernelFactory {

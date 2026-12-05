@@ -3,6 +3,7 @@
     kernel <checkout>   Kernel creation code, compiled by the pinned checkout's own settings.
     proof [checkout]    A real aggregate proof for the claims the Kernel accounts make,
                         accepted by the Stylus backend's Rust core.
+    direct [checkout]   Real signatures over the operations of LeanSphincsKernelDirect.t.sol.
 
 `kernel` takes a checkout of zerodevapp/kernel at the revision in upstream.lock. `proof` uses
 the crates in stylus/, or a checkout of zerodevapp/project-sphincs at the pinned revision.
@@ -36,14 +37,38 @@ def kernel(checkout):
         (ROOT / f"test/fixtures/kernel/{name}.hex").write_text(bytecode["object"].removeprefix("0x"))
 
 
-def claims_on_chain():
-    """The statement the aggregator derives from the accounts' operations, as the test logs it."""
+def logged(test, name, label):
+    """What a test of the Solidity build logs under `label`."""
     output = subprocess.run(
-        ["forge", "test", "--match-path", TEST, "--match-contract", "Solc", "--match-test", "test_LogClaims", "-vv"],
+        ["forge", "test", "--match-path", test, "--match-contract", "Solc", "--match-test", name, "-vv"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout
-    (statement,) = set(re.findall(r"claims 0x([0-9a-f]{256})\b", output))
-    return bytes.fromhex(statement)
+    (value,) = set(re.findall(rf"{label} 0x([0-9a-f]+)\b", output))
+    return bytes.fromhex(value)
+
+
+def claims_on_chain():
+    """The statement the aggregator derives from the accounts' operations."""
+    return logged(TEST, "test_LogClaims", "claims")
+
+
+def direct(project):
+    """Keys, then one signature each over the root account's call, the permission account's
+    call, and the root account's batch."""
+    fixture = ROOT / "test/fixtures/lean_sphincs_kernel_direct.bin"
+    pinned(project)
+    prover, _ = build(project)
+    keys = [request(prover, "public-key", {"seed": seed})["publicKey"] for seed in SEEDS]
+    header = b"".join(bytes.fromhex(key.removeprefix("0x")) for key in keys)
+    # The digests depend on the accounts' addresses, and those on the keys: keys first.
+    fixture.write_bytes(header + bytes(3 * 7740))
+    digests = logged("test/integration/LeanSphincsKernelDirect.t.sol", "test_LogDigests", "digests")
+    signatures = b""
+    for i, seed in enumerate((SEEDS[0], SEEDS[1], SEEDS[0])):
+        digest = "0x" + digests[32 * i:32 * i + 32].hex()
+        signatures += bytes.fromhex(request(prover, "sign", {"seed": seed, "digest": digest})["signature"].removeprefix("0x"))
+    fixture.write_bytes(header + signatures)
+    print(f"Wrote {fixture.relative_to(ROOT)}: 2 keys and 3 signatures.")
 
 
 def proof(project):
@@ -68,10 +93,10 @@ def proof(project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("fixture", choices=("kernel", "proof"))
+    parser.add_argument("fixture", choices=("kernel", "proof", "direct"))
     parser.add_argument("checkout", type=Path, nargs="?", default=ROOT)
     args = parser.parse_args()
-    {"kernel": kernel, "proof": proof}[args.fixture](args.checkout.resolve())
+    {"kernel": kernel, "proof": proof, "direct": direct}[args.fixture](args.checkout.resolve())
 
 
 if __name__ == "__main__":

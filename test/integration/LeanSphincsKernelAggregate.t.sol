@@ -66,6 +66,13 @@ contract MarkerPolicy is IPolicy {
     }
 }
 
+/// @dev One call of an ERC-7579 batch execution.
+struct Call {
+    address to;
+    uint256 value;
+    bytes data;
+}
+
 /// @dev The operations of the suite, shared with the run on Nitro (`LeanSphincsNitro.s.sol`).
 library KernelOps {
     /// `account` adds `amount` to its total on `counter`.
@@ -89,6 +96,53 @@ library KernelOps {
             paymasterAndData: "",
             signature: signature
         });
+    }
+
+    /// Gas a user operation asks for. ERC-7562 wants `verification` below 500,000.
+    struct Limits {
+        uint256 verification;
+        uint256 call;
+        uint256 preVerification;
+    }
+
+    /// An operation of `account` on Kernel's root lane, under nonce key `key`.
+    function operation(
+        IEntryPoint entryPoint,
+        IKernel account,
+        uint192 key,
+        bytes memory callData,
+        Limits memory limits,
+        bytes memory signature
+    ) internal view returns (PackedUserOperation memory) {
+        return PackedUserOperation({
+            sender: address(account),
+            nonce: entryPoint.getNonce(address(account), key),
+            initCode: "",
+            callData: callData,
+            accountGasLimits: bytes32(limits.verification << 128 | limits.call),
+            preVerificationGas: limits.preVerification,
+            gasFees: bytes32(uint256(1 gwei) << 128 | 1 gwei),
+            paymasterAndData: "",
+            signature: signature
+        });
+    }
+
+    /// Kernel calldata for `calls` calls of `counter.add(1)`: one call, or one batch.
+    function adds(Counter counter, uint256 calls) internal pure returns (bytes memory) {
+        bytes memory add = abi.encodeCall(Counter.add, (1));
+        if (calls == 1) {
+            return abi.encodeCall(IKernel.execute, (bytes32(0), abi.encodePacked(address(counter), uint256(0), add)));
+        }
+        Call[] memory batch = new Call[](calls);
+        for (uint256 i; i < calls; ++i) {
+            batch[i] = Call(address(counter), 0, add);
+        }
+        return abi.encodeCall(IKernel.execute, (bytes32(bytes1(0x01)), abi.encode(batch)));
+    }
+
+    /// A direct envelope: the operation carries its own signature.
+    function direct(bytes32 publicKey, bytes memory signature) internal pure returns (bytes memory) {
+        return abi.encodePacked(Encoding.PROFILE, Encoding.DIRECT, publicKey, signature);
     }
 
     /// The permission wrapper: one element for the policy, then the signer's.
