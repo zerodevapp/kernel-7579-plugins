@@ -9,7 +9,6 @@ import {Install, IKernel, IKernelFactory, KernelLib} from "test/utils/KernelLib.
 import {ILeanSphincsVerifier} from "src/interfaces/ILeanSphincsVerifier.sol";
 import {ILeanSphincsAggregateVerifier} from "src/interfaces/ILeanSphincsAggregateVerifier.sol";
 import {LeanSphincsEncoding as Encoding} from "src/utils/LeanSphincsEncoding.sol";
-import {LeanSphincsVerifierEVM} from "src/utils/LeanSphincsVerifierEVM.sol";
 import {LeanSphincsAggregator} from "src/aggregators/LeanSphincsAggregator.sol";
 import {LeanSphincsValidator} from "src/validators/LeanSphincsValidator.sol";
 import {LeanSphincsSigner} from "src/signers/LeanSphincsSigner.sol";
@@ -165,82 +164,5 @@ contract LeanSphincsNitro is Script {
         console.log("aggregator", vm.toString(address(d.aggregator)));
         console.log("rootAccount", vm.toString(address(d.rootAccount)));
         console.log("permissionAccount", vm.toString(address(d.permissionAccount)));
-    }
-}
-
-/// @dev Many root-validator Kernel accounts, for `test/formal/bench_lean_sphincs_aggregation.py`.
-/// Like `LeanSphincsNitro`, it only creates contracts and prints calldata.
-contract LeanSphincsAggregationBench is Script {
-    address payable internal constant BENEFICIARY = payable(address(0xFEE));
-
-    struct Deployment {
-        IEntryPoint entryPoint;
-        LeanSphincsAggregator aggregator;
-        Counter counter;
-        address evmVerifier;
-        IKernel[] accounts;
-        bytes32[] keys;
-    }
-
-    function deploy(bytes32[] calldata keys, address direct, address aggregate) external {
-        Deployment memory d;
-        d.keys = keys;
-        d.accounts = new IKernel[](keys.length);
-        d.entryPoint = IEntryPoint(ENTRYPOINT_0_9);
-
-        vm.startBroadcast();
-        if (ENTRYPOINT_0_9.code.length == 0) EntryPointLib.deploy();
-        IKernelFactory factory = KernelLib.deployFactory(vm, d.entryPoint);
-        d.aggregator = new LeanSphincsAggregator(
-            d.entryPoint, ILeanSphincsVerifier(direct), ILeanSphincsAggregateVerifier(aggregate)
-        );
-        address validator = address(new LeanSphincsValidator(ILeanSphincsVerifier(direct), address(d.aggregator)));
-        d.counter = new Counter();
-        d.evmVerifier = address(new LeanSphincsVerifierEVM());
-        Install[] memory packages = new Install[](1);
-        for (uint256 i; i < keys.length; ++i) {
-            packages[0] = Install(1, validator, abi.encodePacked(keys[i]), "");
-            d.accounts[i] = factory.deploy(packages, i);
-            d.entryPoint.depositTo{value: 0.2 ether}(address(d.accounts[i]));
-        }
-        vm.stopBroadcast();
-
-        console.log("deployment", vm.toString(abi.encode(d)));
-    }
-
-    function _operations(Deployment memory d, uint256 count) private view returns (PackedUserOperation[] memory ops) {
-        ops = new PackedUserOperation[](count);
-        for (uint256 i; i < count; ++i) {
-            ops[i] = KernelOps.operation(d.entryPoint, d.counter, d.accounts[i], 1, Encoding.compact(d.keys[i]));
-        }
-    }
-
-    /// The claims of the first `count` accounts' next operations, their digests in account
-    /// order, and the aggregated batch.
-    function batch(bytes calldata deployment, uint256 count, bytes calldata proof) external view {
-        Deployment memory d = abi.decode(deployment, (Deployment));
-        PackedUserOperation[] memory ops = _operations(d, count);
-        bytes memory digests;
-        for (uint256 i; i < count; ++i) {
-            digests = bytes.concat(digests, Encoding.userOpDigest(d.entryPoint.getUserOpHash(ops[i])));
-        }
-        IEntryPoint.UserOpsPerAggregator[] memory groups = new IEntryPoint.UserOpsPerAggregator[](1);
-        groups[0] = IEntryPoint.UserOpsPerAggregator(ops, d.aggregator, proof);
-        console.log("claims", vm.toString(d.aggregator.claimsFor(ops)));
-        console.log("digests", vm.toString(digests));
-        console.log("keys", vm.toString(abi.encodePacked(d.keys)));
-        console.log("aggregated", vm.toString(abi.encodeCall(IEntryPoint.handleAggregatedOps, (groups, BENEFICIARY))));
-        console.log("entryPoint", vm.toString(address(d.entryPoint)));
-        console.log("evmVerifier", vm.toString(d.evmVerifier));
-    }
-
-    /// The same operations, each carrying its own signature, for `handleOps`.
-    function direct(bytes calldata deployment, bytes[] calldata signatures) external view {
-        Deployment memory d = abi.decode(deployment, (Deployment));
-        PackedUserOperation[] memory ops = _operations(d, signatures.length);
-        for (uint256 i; i < ops.length; ++i) {
-            ops[i].signature = abi.encodePacked(Encoding.PROFILE, Encoding.DIRECT, d.keys[i], signatures[i]);
-        }
-        console.log("handleOps", vm.toString(abi.encodeCall(IEntryPoint.handleOps, (ops, BENEFICIARY))));
     }
 }

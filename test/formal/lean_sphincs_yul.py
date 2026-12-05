@@ -15,6 +15,7 @@ ARITHMETIC = {
     "mul": operator.mul,
     "and": operator.and_,
     "or": operator.or_,
+    "xor": operator.xor,
 }
 
 

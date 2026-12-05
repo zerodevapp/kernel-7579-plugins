@@ -24,6 +24,7 @@ interface IKernel {
 
 interface IKernelFactory {
     function deploy(Install[] calldata packages, uint256 nonce) external payable returns (IKernel);
+    function getAddress(Install[] calldata packages, uint256 nonce) external view returns (address);
 }
 
 /// @dev The real Kernel, from creation code compiled by its own repository at the revision in

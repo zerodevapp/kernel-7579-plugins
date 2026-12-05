@@ -10,6 +10,7 @@ import {VerityArtifacts} from "test/verity/VerityArtifacts.sol";
 import {ILeanSphincsVerifier} from "src/interfaces/ILeanSphincsVerifier.sol";
 import {LeanSphincsEncoding as Encoding} from "src/utils/LeanSphincsEncoding.sol";
 import {LeanSphincsVerifierEVM} from "src/utils/LeanSphincsVerifierEVM.sol";
+import {LeanSphincsVerifierUnrolled} from "src/utils/LeanSphincsVerifierUnrolled.sol";
 import {LeanSphincsValidator} from "src/validators/LeanSphincsValidator.sol";
 import {LeanSphincsSigner} from "src/signers/LeanSphincsSigner.sol";
 import {Counter, MarkerPolicy, KernelOps} from "./LeanSphincsKernelAggregate.t.sol";
@@ -45,6 +46,10 @@ abstract contract LeanSphincsKernelDirectSuite is Test {
 
     function _moduleCode(string memory name) internal view virtual returns (bytes memory);
 
+    function _verifier() internal virtual returns (ILeanSphincsVerifier) {
+        return new LeanSphincsVerifierEVM();
+    }
+
     function setUp() public {
         bytes memory fixture = vm.readFileBinary("test/fixtures/lean_sphincs_kernel_direct.bin");
         rootKey = bytes32(_slice(fixture, 0, 32));
@@ -56,7 +61,7 @@ abstract contract LeanSphincsKernelDirectSuite is Test {
         // The signatures are over hashes that follow from these addresses: keep the order.
         entryPoint = EntryPointLib.deploy();
         IKernelFactory factory = KernelLib.deployFactory(vm, entryPoint);
-        ILeanSphincsVerifier verifier = new LeanSphincsVerifierEVM();
+        ILeanSphincsVerifier verifier = _verifier();
         validator = LeanSphincsValidator(_module("LeanSphincsValidator", verifier));
         signer = LeanSphincsSigner(_module("LeanSphincsSigner", verifier));
         counter = new Counter();
@@ -249,28 +254,16 @@ abstract contract LeanSphincsKernelDirectSuite is Test {
         assertEq(abi.encode(empty).length - 32, MAX_USEROP_SIZE);
     }
 
-    /// ERC-7562 LIM-060: verification uses less than 500,000 gas, with room to spare.
-    function test_VerificationGasIsInsideTheCanonicalLimit() public {
-        PackedUserOperation memory op = _rootOp(signatures[0]);
-        bytes32 hash = entryPoint.getUserOpHash(op);
-        vm.prank(address(entryPoint));
-        uint256 before = gasleft();
-        uint256 answer = rootAccount.validateUserOp(op, hash, 0);
-        uint256 root = before - gasleft();
-        assertEq(answer, 0);
-
-        op = _permissionOp(hex"a1", signatures[1]);
-        hash = entryPoint.getUserOpHash(op);
-        vm.prank(address(entryPoint));
-        before = gasleft();
-        answer = permissionAccount.validateUserOp(op, hash, 0);
-        uint256 permission = before - gasleft();
-        assertEq(answer, 0);
-
-        console.log("validateUserOp gas, root validator", root);
-        console.log("validateUserOp gas, permission", permission);
-        assertLt(root, MAX_VERIFICATION_GAS - 100_000);
-        assertLt(permission, MAX_VERIFICATION_GAS - 100_000);
+    /// ERC-7562 LIM-060: the verification gas limit is below 500,000. These operations ask for
+    /// 450,000 and execute, so verification fits. What it actually uses is measured on a chain by
+    /// `test/formal/bundler_admission_lean_sphincs.py`, where the bundler estimates the limit.
+    function test_VerificationFitsTheCanonicalGasLimit() public {
+        assertLt(_limits(1).verification, MAX_VERIFICATION_GAS);
+        assertLt(_limits(8).verification, MAX_VERIFICATION_GAS);
+        _handle(_only(_permissionOp(hex"a1", signatures[1])));
+        _handle(_only(_batchOp(signatures[2])));
+        assertEq(counter.total(address(permissionAccount)), 1);
+        assertEq(counter.total(address(rootAccount)), 8);
     }
 }
 
@@ -287,5 +280,12 @@ contract SolcLeanSphincsKernelDirectTest is LeanSphincsKernelDirectSuite {
 contract VerityLeanSphincsKernelDirectTest is LeanSphincsKernelDirectSuite {
     function _moduleCode(string memory name) internal view override returns (bytes memory) {
         return VerityArtifacts.creationCode(vm, name);
+    }
+}
+
+/// @dev The same accounts and signatures, verified by `LeanSphincsVerifierUnrolled`.
+contract UnrolledLeanSphincsKernelDirectTest is SolcLeanSphincsKernelDirectTest {
+    function _verifier() internal override returns (ILeanSphincsVerifier) {
+        return new LeanSphincsVerifierUnrolled();
     }
 }

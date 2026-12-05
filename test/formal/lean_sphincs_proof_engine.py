@@ -7,6 +7,7 @@
                   lean_sphincs_equivalence.py and lean_sphincs_bytecode.py must both fail.
     bytecode      Mutants of the compiled runtime: one PUSH immediate changed in place, which
                   keeps every jump destination. lean_sphincs_bytecode.py must fail.
+    unrolled      Mutants of LeanSphincsVerifierUnrolled.sol. lean_sphincs_unrolled_yul.py must fail.
     verity        Mutants of the Yul generated from the Verity verifier.
                   lean_sphincs_verity_yul.py must fail.
 
@@ -34,7 +35,8 @@ SOURCE_MUTANTS = [
     ("encoding hash drops the counter", "keccak256(work, 68)", "keccak256(work, 64)"),
     ("codeword sum", "eq(digitSum(digits), 128)", "eq(digitSum(digits), 127)"),
     ("chain stops one step early", "lt(step, 3)", "lt(step, 2)"),
-    ("node order", "if and(index, 1) {", "if iszero(and(index, 1)) {"),
+    ("node order", "sub(0, and(index, 1))", "sub(0, iszero(and(index, 1)))"),
+    ("node order select", "mstore(add(work, 64), xor(sibling, swap))", "mstore(add(work, 64), xor(node, swap))"),
     ("layer offset", "opening := add(opening, 4240)", "opening := add(opening, 4224)"),
     ("index mask", "0x3ffffff)", "0x1ffffff)"),
     ("one FORS tree fewer", "lt(tree, 24)", "lt(tree, 23)"),
@@ -46,6 +48,26 @@ SOURCE_MUTANTS = [
     ("WOTS leaf address type", "or(key, shl(96, 1))", "or(key, shl(96, 2))"),
     ("top layer height", "if eq(layer, 2) { height := 10 }", "if eq(layer, 2) { height := 9 }"),
     ("codeword check dropped", "if iszero(eq(digitSum(digits), 128)) { leave }", ""),
+]
+
+UNROLLED_SOURCE = "src/utils/LeanSphincsVerifierUnrolled.sol"
+UNROLLED_MUTANTS = [
+    ("encoding address type", "mstore(0x10, or(key, shl(96, 7)))", "mstore(0x10, or(key, shl(96, 6)))"),
+    ("encoding hash drops the counter", "keccak256(0x00, 68)", "keccak256(0x00, 64)"),
+    ("codeword sum", "eq(digitSum(digits), 128)", "eq(digitSum(digits), 127)"),
+    ("first chain stops one step early", "if lt(d, 3) {", "if lt(d, 2) {"),
+    ("node order", "let s := and(shl(4, leaf), 0x10)", "let s := and(shl(3, leaf), 0x10)"),
+    ("sibling over the node", "calldatacopy(sub(0x40, s)", "calldatacopy(add(0x30, s)"),
+    ("index mask", "0x3ffffff)", "0x1ffffff)"),
+    ("one FORS tree fewer", "lt(tree, 24)", "lt(tree, 23)"),
+    ("root comparison", "mstore(0x00, eq(shr(128, node), and(publicKey, 0xffffffffffffffffffffffffffffffff)))", "mstore(0x00, 1)"),
+    ("FORS roots address type", "mstore(0x90, xor(forsTree, shl(96, 7)))", "mstore(0x90, xor(forsTree, shl(96, 6)))"),
+    ("WOTS leaf address type", "mstore(0x90, or(key, shl(96, 1)))", "mstore(0x90, or(key, shl(96, 2)))"),
+    ("a chain step's address", "or(key, 0x100000001)", "or(key, 0x100000002)"),
+    ("last chain end's place", "mstore(0x4a0, v)", "mstore(0x490, v)"),
+    ("a path sibling's offset", "add(sig, 5268)", "add(sig, 5284)"),
+    ("a chain's opening", "calldataload(add(opening, 16))", "calldataload(add(opening, 17))"),
+    ("a chain's digit", "and(shr(124, digits), 3)", "and(shr(122, digits), 3)"),
 ]
 
 VERITY_MUTANTS = [
@@ -88,10 +110,10 @@ def report(kind, name, outcomes):
     return bool(survived)
 
 
-def source():
-    text = (ROOT / SOURCE).read_text()
+def source(path=SOURCE, mutants=None, scripts=("lean_sphincs_equivalence.py", "lean_sphincs_bytecode.py"), kind="source"):
+    text = (ROOT / path).read_text()
     failed = False
-    for name, old, new in SOURCE_MUTANTS:
+    for name, old, new in mutants or SOURCE_MUTANTS:
         if text.count(old) < 1:
             raise SystemExit(f"mutant no longer applies: {name}")
         with TemporaryDirectory(prefix="lean-sphincs-mutant-") as directory:
@@ -102,12 +124,11 @@ def source():
             (root / "src/interfaces").mkdir(parents=True)
             (root / "src/utils").mkdir()
             shutil.copy(ROOT / "src/interfaces/ILeanSphincsVerifier.sol", root / "src/interfaces")
-            (root / SOURCE).write_text(text.replace(old, new, 1))
+            (root / path).write_text(text.replace(old, new, 1))
             subprocess.run(["forge", "build", "--root", root], check=True, capture_output=True)
-            artifact = root / "out/LeanSphincsVerifierEVM.sol/LeanSphincsVerifierEVM.json"
-            failed |= report("source", name, {
-                script: check(script, artifact) for script in ("lean_sphincs_equivalence.py", "lean_sphincs_bytecode.py")
-            })
+            contract = Path(path).stem
+            artifact = root / f"out/{contract}.sol/{contract}.json"
+            failed |= report(kind, name, {script: check(script, artifact) for script in scripts})
     return failed
 
 
@@ -228,13 +249,14 @@ def interpreter():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("suites", nargs="*", default=["interpreter", "source", "bytecode", "verity"])
+    parser.add_argument("suites", nargs="*", default=["interpreter", "source", "bytecode", "unrolled", "verity"])
     parser.add_argument("--every", type=int, default=12, help="mutate every n-th PUSH of the runtime (default 12)")
     args = parser.parse_args()
     sys.path.insert(0, str(FORMAL))
     failed = False
     for suite in args.suites:
         failed |= {"interpreter": interpreter, "source": source, "verity": verity,
+                   "unrolled": lambda: source(UNROLLED_SOURCE, UNROLLED_MUTANTS, ("lean_sphincs_unrolled_yul.py",), "unrolled"),
                    "bytecode": lambda: bytecode(args.every)}[suite]()
     if failed:
         raise SystemExit("A mutant survived")

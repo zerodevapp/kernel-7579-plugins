@@ -18,12 +18,10 @@ from lean_sphincs_yul import Scratch, SymbolicBytes, bounded_offset, truth
 
 # Proof cut points in Foundry's 0.8.30 via-IR build. They guide which branches
 # to join, while the machine checks the opcodes, destinations, and conditions.
-NODE_ORDER_BRANCH = 0x010B
-NODE_ORDER_JOIN = 0x010C
-CODEWORD_BRANCH = 0x01EF
-CHAIN_ENTRY = 0x0290
-CHAIN_EXIT = 0x0299
-ABI_BRANCHES = frozenset({0x000E, 0x0061, 0x0073, 0x007E, 0x0093, 0x009F, 0x04E6})
+CODEWORD_BRANCH = 0x01BC
+CHAIN_ENTRY = 0x027F
+CHAIN_EXIT = 0x0288
+ABI_BRANCHES = frozenset({0x000E, 0x0061, 0x0073, 0x007E, 0x0093, 0x009F, 0x04F7})
 
 BINARY = {
     0x01: operator.add,
@@ -31,6 +29,7 @@ BINARY = {
     0x03: operator.sub,
     0x16: operator.and_,
     0x17: operator.or_,
+    0x18: operator.xor,
     0x1B: lambda shift, value: value << shift,
     0x1C: lambda shift, value: z3.LShR(value, shift),
 }
@@ -164,18 +163,6 @@ class VerifierBytecode:
                 prove("bytecode codeword branch", condition == (packed_sum != 128))
                 if self.transcript.branch_yul(sum_digits(radix4(digits)) != 128):
                     state.pc = self.jump_destination(destination)
-            elif pc == NODE_ORDER_BRANCH:
-                jump = state.fork(self.jump_destination(destination))
-                fallthrough = state.fork(state.pc)
-                cursor = self.transcript.cursor
-                for branch in (jump, fallthrough):
-                    self.run(branch, stop=NODE_ORDER_JOIN)
-                    if branch.memory.touched or self.transcript.cursor != cursor:
-                        raise ValueError("Merkle node-order branch has unmodeled side effects")
-                state.stack = [
-                    z3.simplify(z3.If(condition, a, b)) for a, b in zip(jump.stack, fallthrough.stack, strict=True)
-                ]
-                state.pc = NODE_ORDER_JOIN
             else:
                 raise ValueError(f"Unhandled symbolic JUMPI at {pc:#x}")
 

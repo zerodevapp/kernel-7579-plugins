@@ -15,15 +15,12 @@ contract LeanSphincsVerifierEVM is ILeanSphincsVerifier {
             // All hashes of nodes use the top 16 bytes of a 32-byte word.
             // Write exactly the hashed prefixes, leaving the unused tails of mstore outside the hash.
             function hashNode(work, adrs, node, sibling, index) -> out {
-                let left := node
-                let right := sibling
-                if and(index, 1) {
-                    left := sibling
-                    right := node
-                }
+                // The node is the right child when the index is odd. `swap` is then the two
+                // values' difference, and zero otherwise, so no branch is needed.
+                let swap := and(sub(0, and(index, 1)), xor(node, sibling))
                 mstore(add(work, 16), adrs)
-                mstore(add(work, 48), left)
-                mstore(add(work, 64), right)
+                mstore(add(work, 48), xor(node, swap))
+                mstore(add(work, 64), xor(sibling, swap))
                 out := keccak256(work, 80)
             }
 
