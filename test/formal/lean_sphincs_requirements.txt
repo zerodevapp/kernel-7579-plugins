@@ -1,0 +1,4 @@
+halmos==0.3.3
+z3-solver==4.12.6.0
+eth-hash==0.7.1
+safe-pysha3==1.0.5

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+results=${1:?Pass a directory for verification results}
+python=${PYTHON:-python3}
+mkdir -p "$results"
+
+{
+    git rev-parse HEAD
+    forge --version
+    halmos --version
+    "$python" -c 'import platform, z3; print(platform.python_version()); print(z3.get_full_version())'
+} | tee "$results/versions.txt"
+
+forge build 2>&1 | tee "$results/build.log"
+forge test --summary 2>&1 | tee "$results/foundry.log"
+halmos --match-contract '^LeanSphincs.*Halmos$' --loop 4 --no-status \
+    --solver-timeout-assertion 60s --json-output "$results/halmos.json" 2>&1 | tee "$results/halmos.log"
+
+"$python" - "$results/halmos.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+report = json.loads(Path(sys.argv[1]).read_text())
+tests = [test for contract in report["test_results"].values() for test in contract]
+if report["exitcode"] or not tests:
+    raise SystemExit("Halmos must execute at least one passing check")
+for test in tests:
+    _, completed, blocked = test["num_paths"]
+    if test["exitcode"] or test["num_bounded_loops"] or not completed or blocked:
+        raise SystemExit(f"Halmos failed or stopped exploring paths for {test['name']}")
+print(f"Checked {len(tests)} Halmos results for failures, truncated loops, and blocked paths.")
+PY
+
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_arithmetic.py | tee "$results/arithmetic.log"
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_equivalence.py | tee "$results/equivalence.log"
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_bytecode.py | tee "$results/bytecode.log"
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_wrapper.py | tee "$results/wrapper.log"
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_heap.py | tee "$results/heap.log"
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_duplicates.py | tee "$results/duplicates.log"

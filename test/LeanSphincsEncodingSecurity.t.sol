@@ -135,8 +135,37 @@ contract LeanSphincsEncodingSecurity is Test {
         aggregator.validateUserOpSignature(op);
     }
 
+    function test_WrapperAtBothLimitsAndBeyond() external {
+        bytes memory compact = Encoding.compact(KEY);
+        bytes[] memory parts = new bytes[](32);
+        parts[0] = new bytes(63_360);
+        parts[31] = compact;
+        bytes memory wrapped = abi.encode(parts);
+        assertEq(wrapped.length, 65_536);
+        (bytes memory payload, uint256 count) = this.unwrap(wrapped, 2);
+        assertEq(payload, compact);
+        assertEq(count, 32);
+
+        parts[0] = new bytes(63_361);
+        assertEq(abi.encode(parts).length, 65_568);
+        vm.expectRevert(Encoding.InvalidPermissionWrapper.selector);
+        this.unwrap(abi.encode(parts), 2);
+
+        parts = new bytes[](33);
+        parts[32] = compact;
+        vm.expectRevert(Encoding.InvalidPermissionWrapper.selector);
+        this.unwrap(abi.encode(parts), 2);
+    }
+
     function testFuzz_ClaimsMatchCanonicalOrderAndMembership(bytes32 seed, uint8 count) external view {
-        uint256 length = bound(count, 1, 16);
+        _assertCanonicalClaims(seed, bound(count, 1, 16));
+    }
+
+    function test_FullBatchMatchesCanonicalOrderAndMembership() external view {
+        _assertCanonicalClaims(KEY, aggregator.MAX_BATCH());
+    }
+
+    function _assertCanonicalClaims(bytes32 seed, uint256 length) private view {
         PackedUserOperation[] memory ops = new PackedUserOperation[](length);
         bytes32[] memory digests = new bytes32[](length);
         bytes32[] memory keys = new bytes32[](length);

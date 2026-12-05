@@ -1,25 +1,44 @@
 # leanSPHINCS verification
 
-Run from the repository root with Foundry, Halmos 0.3.3, and Python 3.10 or later with `z3-solver` installed. The arithmetic proof reads the Foundry artifact generated with AST output enabled.
+Run from the repository root with Foundry and Python. The workflow pins Foundry and Python and uploads the proof logs, Halmos path counts, and deployed-bytecode fingerprint. Use a Python environment with the versions in `lean_sphincs_requirements.txt`.
 
 ```sh
-forge build
-halmos --match-contract '^LeanSphincs.*Halmos$' --loop 4
-python3 test/formal/lean_sphincs_arithmetic.py
-forge test --match-contract 'LeanSphincs(EncodingSecurity|VerifierEVMTest)'
+python3 -m pip install -r test/formal/lean_sphincs_requirements.txt
+bash test/formal/run_lean_sphincs.sh /tmp/lean-sphincs-results
 ```
 
 Certora checks the EVM verifier's rejection of non-7,740-byte signatures over a symbolic length and checks that an oversized signature can reach the rejection path. Run it with `certora-cli`, `solc8.30` on `PATH`, and a Certora account.
 
 ```sh
 certoraRun certora/LeanSphincsVerifierEVM.conf --wait_for_results all
+certoraRun certora/LeanSphincsSigner.conf --wait_for_results all
 ```
 
 | Target | Properties checked | Scope |
 | --- | --- | --- |
-| `LeanSphincsSigner`, `LeanSphincsValidator`, and inherited `LeanSphincsModule` | Account and permission isolation, install/replace/uninstall/reinstall, initialization, UserOperation routing, ERC-1271 authorization, and exact verifier call arguments | Lifecycle traces use two permissions and test neighboring input lengths. Dispatch uses a symbolic accept/reject flag and a verifier model that compares the key, domain-separated digest, and witness. |
-| `LeanSphincsEncoding` | Envelope profile, modes and public key decoding, compact round trip, lane separation, canonical offsets and zero padding | Symbolic envelope headers at lengths 36 and 7,776. Canonical three-part wrappers and a one-part wrapper with symbolic offset words and tail padding. Foundry also exercises malformed lengths and wrappers. |
-| `LeanSphincsAggregator` | Compaction after successful direct verification, preservation of policy bytes, compact-only claims, sorting and membership, duplicate digest rejection, proof and statement binding, disallowed lanes and EIP-7702 markers, batch bounds, native-only proving, and stake controller access | Sorting uses a three-operation batch with symbolic keys and fixed distinct digests. The duplicate check fixes the repeated digest because Halmos requires concrete memory offsets. Backend binding uses one claim with a symbolic nonce, key, and proof. The EntryPoint model derives the hash from the low 64 nonce bits. Foundry also exercises the real EntryPoint with batches up to 16. |
-| `LeanSphincsVerifierEVM` | Wrong-length rejection, WOTS+C digit summation, hypertree address extraction, and FORS index extraction | Halmos checks lengths 0, 1, 32, 7,739, 7,741, and 7,776 with symbolic contents. Z3 reads the Yul expressions from the compiler AST, proving digit summation over all 128-bit inputs and address/index extraction over arbitrary digest words. Foundry exercises the complete verifier with known-answer and native reference vectors. |
+| `LeanSphincsSigner`, `LeanSphincsValidator`, and inherited `LeanSphincsModule` | Account and permission isolation, install/replace/uninstall/reinstall, initialization, UserOperation routing, ERC-1271 authorization, and exact verifier call arguments | Halmos lifecycle traces use two permissions. Certora proves by induction that the signer count equals the sum of changes to actual installed bits from empty constructor storage and checks account isolation for arbitrary calls. Dispatch uses a verifier model that compares the key, domain-separated digest, and witness. |
+| `LeanSphincsEncoding` | Envelope profile, modes and public key decoding, compact round trip, lane separation, canonical offsets and zero padding | Invariant proofs cover the canonical ABI wrapper and final-element slice for 1–32 parts, with arbitrary length words, offsets, and padding. Envelope checks use symbolic headers at lengths 36 and 7,776. |
+| `LeanSphincsAggregator` | Compaction after successful direct verification, preservation of policy bytes, compact-only claims, sorting and membership, duplicate digest rejection, proof and statement binding, disallowed lanes and EIP-7702 markers, batch bounds, native-only proving, and stake controller access | Invariant proofs cover heap sort, serialization and digest uniqueness for up to 256 arbitrary rows. Halmos tests backend binding with a symbolic nonce, key, and proof. Foundry also exercises the real EntryPoint hash with a 256-operation batch. |
+| `LeanSphincsVerifierEVM` | Wrong-length rejection, WOTS+C digit summation, digest index extraction, all Keccak inputs, and the final verifier result | Z3 compares both the production Yul and the deployed EVM bytecode to an independent byte-level transcription of the pinned Rust verifier. Certora separately checks wrong-length rejection. Foundry exercises the compiled bytecode with known-answer and native reference vectors. |
 
-Halmos uses a collision-free abstraction for Keccak. The direct and aggregate verifier interfaces define external dependencies for the dispatch and aggregation checks. Cryptographic security, full EVM verifier equivalence to native leanSPHINCS, general heap-sort correctness through batch size 256, and the aggregate proof backend remain open verification obligations.
+## Direct verifier proof boundary
+
+The equivalence check covers arbitrary public keys, messages, all 7,740 signature bytes, scratch contents, and calldata outside the signature. It proves equality of every paired Keccak preimage before assigning a shared, arbitrary hash result. It checks both sides' WOTS+C acceptance predicates and the return value for each of the three early exits and the path through all layers. This also checks that the overlapping word writes and reads beyond the last signature node cannot change any hash input or the result. The reference agrees with the frozen native fixtures when run with concrete Keccak.
+
+The bytecode check starts at the deployed runtime's ABI dispatcher and interprets the EVM instructions for calls to `verify` with zero value and sufficient gas. Calldata length, the dynamic offset, and all decoded inputs are symbolic. The model allows prefix or tail bytes to alias fixed ABI fields, since it proves the result over the larger set of independent decoded inputs. For every admissible length other than 7,740 it proves the returned word is zero. For 7,740 bytes it proves the complete reference result, canonical ABI return encoding, and every hash input directly from the deployed runtime. Unsupported opcodes, unresolved branches, truncated execution, and solver timeouts fail the check.
+
+The opcode model and the independent Rust transcription are part of the trusted proof implementation. The runtime fingerprint identifies the exact artifact checked. A machine proof relating the reference transcription to the native Rust implementation remains open.
+
+## Aggregate verification target
+
+The integration reference in `upstream.lock` identifies the Stylus backend in `project-sphincs`, its guest commitment, and its pinned Kernel and EntryPoint. That project provides a local Nitro integration with real proofs. To run its Rust verifier core against a newly generated two-claim proof and test rejection of changes to keys, digests, membership, record order, and proof bytes, pass a checkout of `project-sphincs` at the pinned commit.
+
+```sh
+python3 test/formal/check_lean_sphincs_aggregate_backend.py /path/to/project-sphincs
+```
+
+The host check executes the pinned backend's proof verifier. It leaves the deployed Wasm and Nitro's proof-chunk transport outside the test. Deployment-level authorization still requires binding those components to the claims authorized by Kernel and EntryPoint and proving the backend's soundness assumptions.
+
+The wrapper, heap-sort, and duplicate-check proofs link their inductive models to the Solidity and Yul source spans recorded by the compiler. They prove the parser's local transition equivalence, the sorting and serialization invariants, and the linear-probing invariants. They rely on Solidity's checked arithmetic and tuple assignment semantics and the library receiving compiler-allocated arrays. The compiled-bytecode interpreter applies to the direct verifier alone.
+
+Halmos models Keccak without collisions for the dispatch and aggregation checks. The direct equivalence proof requires only that both implementations use the same hash function. It does not prove cryptographic security of the signature scheme or proof system.
