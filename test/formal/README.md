@@ -39,6 +39,21 @@ python3 test/formal/check_lean_sphincs_aggregate_backend.py /path/to/project-sph
 
 The host check executes the pinned backend's proof verifier. It leaves the deployed Wasm and Nitro's proof-chunk transport outside the test. Deployment-level authorization still requires binding those components to the claims authorized by Kernel and EntryPoint and proving the backend's soundness assumptions.
 
+## Kernel and EntryPoint integration
+
+`test/integration/LeanSphincsKernelAggregate.t.sol` runs aggregate authorization through the real Kernel and the real EntryPoint. Kernel is deployed from creation code compiled by its own repository at the pinned revision. One account has the leanSPHINCS validator as its root. The other has a root permission made of a policy and the leanSPHINCS signer. Each sends one compact operation. The suite runs once with the Solidity modules and once with the Verity builds, at the same addresses.
+
+The fixture holds a real leanVM proof of leanSPHINCS signatures over exactly the two claims those operations make. The generator asks the test for the claims, signs them with two public test seeds, proves them with the pinned native prover, and runs the proof through the pinned Stylus backend's Rust core with the same tamper checks as the host check above.
+
+```sh
+python3 test/formal/generate_lean_sphincs_kernel_fixture.py kernel /path/to/kernel
+python3 test/formal/generate_lean_sphincs_kernel_fixture.py proof /path/to/project-sphincs
+```
+
+The suite checks that the claims derived from the installed keys and `EntryPoint.getUserOpHash` are the proven statement, and that both operations execute through `handleAggregatedOps` in either order. It checks rejection of compact signatures through `handleOps`, of a policy denial while the claims still match, of the policy and signer elements swapped, and of a changed operation, key, aggregator, proof, batch, or consumed nonce. Every rejection leaves the counter, the nonces, and the beneficiary unchanged.
+
+One assumption is labelled in the test. The EVM cannot run the Stylus backend, so `HostVerifiedAggregate` stands in for it and accepts only the claims and proof that the backend's Rust core accepted when the fixture was generated. The suite therefore shows what the accounts, Kernel, the aggregator, and EntryPoint do with a statement the backend accepts. The backend deployed as Wasm on Nitro, and its proof-chunk transport, are outside it. Any change to the order of deployments in `setUp` changes the addresses and the claims, and the first test then asks for the fixture to be regenerated.
+
 The wrapper, heap-sort, and duplicate-check proofs link their inductive models to the Solidity and Yul source spans recorded by the compiler. They prove the parser's local transition equivalence, the sorting and serialization invariants, and the linear-probing invariants. They rely on Solidity's checked arithmetic and tuple assignment semantics and the library receiving compiler-allocated arrays. The compiled-bytecode interpreter applies to the direct verifier alone.
 
 Halmos models Keccak without collisions for the dispatch and aggregation checks. The direct equivalence proof requires only that both implementations use the same hash function. It does not prove cryptographic security of the signature scheme or proof system.

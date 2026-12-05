@@ -157,6 +157,9 @@ says `verify` always succeeds, and with which answer.)
   two signatures made by the upstream Rust `lean_sphincs` over the digests the contracts
   compute. Each build accepts them, and rejects any bit flip in the signature or the hash,
   the other domain, another chain and another account.
+- **Kernel** (`../test/integration/LeanSphincsKernelAggregate.t.sol`): the Verity validator
+  and signer installed in real Kernel accounts, validated through the real EntryPoint with a
+  real aggregate proof; the same suite runs on the Solidity builds. See `../test/formal/README.md`.
 - **ERC-4337 flow** (`LeanSphincsEntryPoint.t.sol`): a minimal account, the EntryPoint and
   the Solidity aggregator. Direct operations execute through `handleOps`, compact ones only
   through `handleAggregatedOps` with the aggregator's proof.
@@ -199,14 +202,19 @@ the difference is a forgery nobody has; the specification has the checksum, so
 
 ## Not proved
 
-- **That the Solidity verifier computes leanSPHINCS.** The theorem is about the Verity
-  verifier. `LeanSphincsVerifierEVM.sol` is tied to it, and so to the specification, only by
-  the differential tests.
+- **That the Solidity verifier computes leanSPHINCS, in Lean.** The theorem here is about the
+  Verity verifier. `LeanSphincsVerifierEVM.sol` has its own check outside Lean:
+  `../test/formal/lean_sphincs_bytecode.py` compares its deployed bytecode with a Python
+  transcription of the Rust verifier, using Z3. The Lean specification and that transcription
+  are two separate statements of leanSPHINCS. They are tied to each other only by agreeing on
+  the native vectors and by the differential tests between the two verifiers.
 - **That the specification is leanSPHINCS.** It agrees with the native implementation on 41
   cases.
-- **The aggregator beyond its sort.** Decoding, the duplicate check, the calls to the
-  EntryPoint and to the verifiers, and the link from the transcribed sort to the Solidity code
-  are covered by tests and by the Halmos checks in `../test/halmos/`, not by Lean.
+- **The aggregator beyond its sort, in Lean.** Decoding, the duplicate check, and the calls to
+  the EntryPoint and to the verifiers are covered by tests, by the Halmos checks in
+  `../test/halmos/` and by the Z3 checks in `../test/formal/`. The sort is proved here on a
+  transcription; `../test/formal/lean_sphincs_heap.py` checks it against the Solidity source
+  for up to 256 claims.
 - **Liveness of the validator and the signer in general.** See [Not vacuous](#not-vacuous).
 - **The ABI guards.** They only add reverts, so no theorem depends on them. That they match
   Solidity's decoder is tested.
