@@ -205,9 +205,11 @@ the difference is a forgery nobody has; the specification has the checksum, so
 - **That the Solidity verifier computes leanSPHINCS, in Lean.** The theorem here is about the
   Verity verifier. `LeanSphincsVerifierEVM.sol` has its own check outside Lean:
   `../test/formal/lean_sphincs_bytecode.py` compares its deployed bytecode with a Python
-  transcription of the Rust verifier, using Z3. The Lean specification and that transcription
-  are two separate statements of leanSPHINCS. They are tied to each other only by agreeing on
-  the native vectors and by the differential tests between the two verifiers.
+  transcription of the Rust verifier, using Z3. `../test/formal/lean_sphincs_verity_yul.py`
+  makes the same comparison for the Yul generated from the Verity verifier. So the Lean
+  specification and that transcription agree on every input, and so do the two verifiers,
+  given that Verity's compiler preserves the contract's meaning. The Yul check does not cover
+  Verity's ABI decoder or solc's translation of the Yul.
 - **That the specification is leanSPHINCS.** It agrees with the native implementation on 41
   cases.
 - **The aggregator beyond its sort, in Lean.** Decoding, the duplicate check, and the calls to

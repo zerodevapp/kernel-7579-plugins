@@ -66,6 +66,40 @@ contract MarkerPolicy is IPolicy {
     }
 }
 
+/// @dev The operations of the suite, shared with the run on Nitro (`LeanSphincsNitro.s.sol`).
+library KernelOps {
+    /// `account` adds `amount` to its total on `counter`.
+    function operation(IEntryPoint entryPoint, Counter counter, IKernel account, uint256 amount, bytes memory signature)
+        internal
+        view
+        returns (PackedUserOperation memory)
+    {
+        return PackedUserOperation({
+            sender: address(account),
+            // key 0: Kernel's root lane, in standard mode
+            nonce: entryPoint.getNonce(address(account), 0),
+            initCode: "",
+            callData: abi.encodeCall(
+                IKernel.execute,
+                (bytes32(0), abi.encodePacked(address(counter), uint256(0), abi.encodeCall(Counter.add, (amount))))
+            ),
+            accountGasLimits: bytes32(uint256(1_000_000) << 128 | 1_000_000),
+            preVerificationGas: 100_000,
+            gasFees: bytes32(uint256(1 gwei) << 128 | 1 gwei),
+            paymasterAndData: "",
+            signature: signature
+        });
+    }
+
+    /// The permission wrapper: one element for the policy, then the signer's.
+    function wrapped(bytes memory policyPart, bytes memory signerPart) internal pure returns (bytes memory) {
+        bytes[] memory parts = new bytes[](2);
+        parts[0] = policyPart;
+        parts[1] = signerPart;
+        return abi.encode(parts);
+    }
+}
+
 /// @dev leanSPHINCS aggregate authorization through the real Kernel and the real EntryPoint.
 ///
 /// Two Kernel accounts: `rootAccount` has the leanSPHINCS validator as its root, and
@@ -154,29 +188,11 @@ abstract contract LeanSphincsKernelAggregateSuite is Test {
         view
         returns (PackedUserOperation memory)
     {
-        return PackedUserOperation({
-            sender: address(account),
-            // key 0: Kernel's root lane, in standard mode
-            nonce: entryPoint.getNonce(address(account), 0),
-            initCode: "",
-            callData: abi.encodeCall(
-                IKernel.execute,
-                (bytes32(0), abi.encodePacked(address(counter), uint256(0), abi.encodeCall(Counter.add, (amount))))
-            ),
-            accountGasLimits: bytes32(uint256(1_000_000) << 128 | 1_000_000),
-            preVerificationGas: 100_000,
-            gasFees: bytes32(uint256(1 gwei) << 128 | 1 gwei),
-            paymasterAndData: "",
-            signature: signature
-        });
+        return KernelOps.operation(entryPoint, counter, account, amount, signature);
     }
 
-    /// The permission wrapper: one element for the policy, then the signer's.
     function _wrapped(bytes memory policyPart, bytes memory signerPart) internal pure returns (bytes memory) {
-        bytes[] memory parts = new bytes[](2);
-        parts[0] = policyPart;
-        parts[1] = signerPart;
-        return abi.encode(parts);
+        return KernelOps.wrapped(policyPart, signerPart);
     }
 
     function _operations() internal view returns (PackedUserOperation[] memory ops) {

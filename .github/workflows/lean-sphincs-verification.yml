@@ -11,7 +11,7 @@ permissions:
 jobs:
   proofs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
@@ -34,3 +34,26 @@ jobs:
           name: lean-sphincs-verification-${{ github.sha }}
           path: proof-results
           if-no-files-found: warn
+
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.9.0
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        with:
+          lake-package-directory: verity
+          auto-config: false
+          build: false
+          use-mathlib-cache: true
+      - name: Install the compiler the Verity build uses
+        run: |
+          forge build
+          echo "SOLC=$(find "$HOME" -type f -name 'solc-0.8.30' | head -n 1)" >> "$GITHUB_ENV"
+      - name: Lean proofs, generated artifacts, and their Foundry suites
+        run: verity/scripts/gates.sh

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -58,11 +59,26 @@ def build(project):
     return project / "target/release/sphincs", exporter / "target/release/lean-sphincs-stylus-guest-export"
 
 
+def check_guest(project, reference, exporter):
+    """The backend's constants are the pinned guest: its IV, and the WHIR root of its bytecode.
+
+    The exporter derives the root from leanVM's guest and refuses a guest with another IV."""
+    source = (project / reference["backend"] / "src/statement.rs").read_text()
+    for constant, expected in (("GUEST_IV", reference["guest_iv"]), ("GUEST_WHIR_ROOT", reference["guest_whir_root"])):
+        body = source.split(f"pub const {constant}: [u8; 32] = [")[1].split("];")[0]
+        if "".join(re.findall(r"0x([0-9a-f]{2})", body)) != expected:
+            raise ValueError(f"The backend's {constant} differs from upstream.lock")
+    derived = subprocess.check_output([exporter, "commitment"], cwd=project, text=True).strip()
+    if derived != "0x" + reference["guest_whir_root"]:
+        raise ValueError(f"The pinned guest commits to {derived}")
+
+
 def prove_and_check(project, reference, signatures):
     """Prove two signed claims, then run the proof through the Stylus backend's Rust core.
 
     Returns the claims and the proof exactly as the backend accepted them."""
     prover, exporter = build(project)
+    check_guest(project, reference, exporter)
     native = request(prover, "prove", {"signatures": signatures, "threads": 2})
     proof = {field: native[field] for field in ("claims", "proof")}
     if request(prover, "verify-proof", proof) != {"valid": True}:

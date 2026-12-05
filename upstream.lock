@@ -24,7 +24,7 @@
         "kernel_revision": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "entry_point_revision": "b36a1ed52ae00da6f8a4c8d50181e2877e4fa410",
         "lean_vm_revision": "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb",
-        "guest_iv": "1e2ebbeb81707552d1105b08c67fb663d162bfb4b416a03b39f8f9f3b375dc5dc",
+        "guest_iv": "1e2ebbeb81707552d1105b08c67fb663d162bfb4b416a03b39f8f93b375dc5dc",
         "guest_whir_root": "5cfa4a84b234d93144c90ec6c1a67d8db393261ccf6727c4b4c543abeff113ed"
     }
 }
