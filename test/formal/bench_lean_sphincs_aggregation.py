@@ -17,7 +17,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from check_lean_sphincs_aggregate_backend import ROOT, build, pinned, request
+from check_lean_sphincs_aggregate_backend import ROOT, build, pinned, request, scripts
 import run_lean_sphincs_nitro as nitro
 
 SCRIPT = "test/integration/LeanSphincsNitro.s.sol:LeanSphincsAggregationBench"
@@ -37,8 +37,8 @@ def send(to, calldata):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("project", type=Path, help="Checkout of project-sphincs at the revision in upstream.lock")
     parser.add_argument("sizes", type=int, nargs="+", help="Batch sizes, in increasing order")
+    parser.add_argument("--project", type=Path, default=ROOT, help="Checkout of project-sphincs at the pinned revision")
     args = parser.parse_args()
     project = args.project.resolve()
     pinned(project)
@@ -95,7 +95,7 @@ def main():
             raise SystemExit("The proved claims are not the claims the accounts make")
         augmented = request(exporter, "augment", {"claims": native["claims"], "proof": native["proof"]})
         staged = json.loads(subprocess.run(
-            ["python3", "scripts/stylus/stage-proof.py"], cwd=project, env=env, check=True, capture_output=True, text=True,
+            ["python3", f"{scripts(project)}/stage-proof.py"], cwd=project, env=env, check=True, capture_output=True, text=True,
             input=json.dumps({"claims": augmented["claims"], "proof": augmented["proof"]}),
         ).stdout)
         calldata = nitro.forge_script("batch(bytes,uint256,bytes)", deployment, str(count), staged["proof"])["aggregated"]

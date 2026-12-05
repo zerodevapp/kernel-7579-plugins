@@ -1,4 +1,4 @@
-"""Run the Kernel aggregate case against the pinned Stylus backend on a local Nitro chain.
+"""Run the Kernel aggregate case against the Stylus backend on a local Nitro chain.
 
 Deploys the pinned Stylus verifiers, this repository's aggregator and modules, the real
 EntryPoint and two real Kernel accounts. Proves the two claims the accounts make, stages the
@@ -7,7 +7,8 @@ proof in contract code as the backend's chunk transport expects, and sends the b
 Writes what ran to test/formal/lean_sphincs_nitro_run.json.
 
 Needs a local Nitro development chain (412346) at NITRO_RPC_URL, as started by
-project-sphincs's scripts/stylus/nitro-local.sh, with cast, forge and cargo-stylus on PATH.
+stylus/scripts/nitro-local.sh, with cast, forge and cargo-stylus on PATH. Builds from the
+crates in stylus/, or from a checkout of project-sphincs at the pinned revision if given one.
 Set NITRO_DIRECT_VERIFIER and NITRO_AGGREGATE_VERIFIER to reuse deployed verifiers.
 """
 
@@ -20,7 +21,7 @@ import re
 import subprocess
 from urllib.request import Request, urlopen
 
-from check_lean_sphincs_aggregate_backend import ROOT, build, pinned, prove_and_check, request
+from check_lean_sphincs_aggregate_backend import ROOT, build, pinned, prove_and_check, request, scripts
 from generate_lean_sphincs_kernel_fixture import SEEDS
 
 RPC = os.environ.get("NITRO_RPC_URL", "http://127.0.0.1:18549")
@@ -65,7 +66,7 @@ def rejected(sender, entry_point, calldata, error, reason=""):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("project", type=Path, help="Checkout of project-sphincs at the revision in upstream.lock")
+    parser.add_argument("project", type=Path, nargs="?", default=ROOT, help="Checkout of project-sphincs at the revision in upstream.lock")
     project = parser.parse_args().project.resolve()
     reference = pinned(project)
     if not RPC.startswith("http://127.0.0.1:") or cast("chain-id", "--rpc-url", RPC) != "412346":
@@ -81,10 +82,13 @@ def main():
     for name, variable in (("direct-verifier", "NITRO_DIRECT_VERIFIER"), ("aggregate-verifier", "NITRO_AGGREGATE_VERIFIER")):
         if variable not in os.environ:
             if not verifiers:
-                project_script("bash", "scripts/bootstrap.sh", "stylus")
-                project_script("bash", "scripts/stylus/setup-aggregate-local.sh")
-            os.environ[variable] = project_script("bash", "scripts/stylus/deploy.sh", name)
-        wasm = next((project / "stylus" / name / "target/wasm32-unknown-unknown/release").glob("*.wasm"))
+                if project != ROOT:
+                    project_script("bash", "scripts/bootstrap.sh", "stylus")
+                project_script("bash", f"{scripts(project)}/setup-aggregate-local.sh")
+            os.environ[variable] = project_script("bash", f"{scripts(project)}/deploy.sh", name)
+        # The reproducible build of stylus/scripts/build-wasm.sh, or project-sphincs's plain one.
+        wasm = max((project / "stylus" / name / "target").glob("**/wasm32-unknown-unknown/release/*.wasm"),
+                   key=lambda path: path.stat().st_mtime)
         verifiers[name] = {
             "address": os.environ[variable],
             "codeKeccak256": code_hash(os.environ[variable]),
@@ -118,7 +122,7 @@ def main():
 
     # Chunk transport: the proof goes into contract code, and the batch carries its locator.
     staged = json.loads(subprocess.run(
-        ["python3", "scripts/stylus/stage-proof.py"], cwd=project, env=env, check=True, capture_output=True, text=True,
+        ["python3", f"{scripts(project)}/stage-proof.py"], cwd=project, env=env, check=True, capture_output=True, text=True,
         input=json.dumps({"claims": "0x" + claims.hex(), "proof": "0x" + proof.hex()}),
     ).stdout)
     locator = staged["proof"]
@@ -160,6 +164,7 @@ def main():
         "client": rpc("web3_clientVersion")["result"],
         "arbOSVersion": cast("call", "--rpc-url", RPC, "0x" + "64".zfill(40), "arbOSVersion()(uint256)").split()[0],
         "projectSphincs": reference["revision"],
+        "builtFrom": "stylus/ in this repository" if project == ROOT else "a project-sphincs checkout",
         "kernel": reference["kernel_revision"],
         "guestIv": reference["guest_iv"],
         "guestWhirRoot": reference["guest_whir_root"],

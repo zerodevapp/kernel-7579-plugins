@@ -33,10 +33,11 @@ The opcode model and the independent Rust transcription are part of the trusted 
 
 ## Aggregate verification target
 
-The integration reference in `upstream.lock` identifies the Stylus backend in `project-sphincs`, its guest commitment, and its pinned Kernel and EntryPoint. That project provides a local Nitro integration with real proofs. To run its Rust verifier core against a newly generated two-claim proof and test rejection of changes to keys, digests, membership, record order, and proof bytes, pass a checkout of `project-sphincs` at the pinned commit.
+The Stylus backend, the guest export tool and the native prover are in `stylus/`, copied from `project-sphincs` at the revision in `upstream.lock`, which also records the guest commitment and the pinned Kernel and EntryPoint. The host check below generates a two-claim proof, runs the backend's Rust verifier core on it, and tests rejection of changes to keys, digests, membership, record order, and proof bytes.
 
 ```sh
-python3 test/formal/check_lean_sphincs_aggregate_backend.py /path/to/project-sphincs
+python3 test/formal/check_lean_sphincs_aggregate_backend.py                             # the crates in stylus/
+python3 test/formal/check_lean_sphincs_aggregate_backend.py /path/to/project-sphincs    # the pinned checkout, and that stylus/ is a copy of it
 ```
 
 The host check executes the pinned backend's proof verifier. It leaves the deployed Wasm and Nitro's proof-chunk transport outside the test. Deployment-level authorization still requires binding those components to the claims authorized by Kernel and EntryPoint and proving the backend's soundness assumptions.
@@ -49,7 +50,7 @@ The fixture holds a real leanVM proof of leanSPHINCS signatures over exactly the
 
 ```sh
 python3 test/formal/generate_lean_sphincs_kernel_fixture.py kernel /path/to/kernel
-python3 test/formal/generate_lean_sphincs_kernel_fixture.py proof /path/to/project-sphincs
+python3 test/formal/generate_lean_sphincs_kernel_fixture.py proof
 ```
 
 The suite checks that the claims derived from the installed keys and `EntryPoint.getUserOpHash` are the proven statement, and that both operations execute through `handleAggregatedOps` in either order. It checks rejection of compact signatures through `handleOps`, of a policy denial while the claims still match, of the policy and signer elements swapped, and of a changed operation, key, aggregator, proof, batch, or consumed nonce. Every rejection leaves the counter, the nonces, and the beneficiary unchanged.
@@ -61,7 +62,7 @@ One assumption is labelled in the test. The EVM cannot run the Stylus backend, s
 `test/formal/run_lean_sphincs_nitro.py` runs the same two accounts and operations on a local Nitro development chain, with the pinned Stylus verifiers in place of the EVM adapter. It deploys the verifiers, the EntryPoint, Kernel, this repository's aggregator and modules, proves the claims the accounts make there, stages the proof in contract code for the backend's chunk transport, and sends the batch through `handleAggregatedOps`.
 
 ```sh
-NITRO_RPC_URL=http://127.0.0.1:18549 python3 test/formal/run_lean_sphincs_nitro.py /path/to/project-sphincs
+NITRO_RPC_URL=http://127.0.0.1:18549 python3 test/formal/run_lean_sphincs_nitro.py
 ```
 
 Before proving, the run checks the deployment against this repository: the aggregator's, validator's and signer's code are what the sources compile to with these constructor arguments, both accounts are proxies of the pinned Kernel implementation, and each account's root and installed key are the intended ones. `lean_sphincs_nitro_run.json` records one run: the Nitro client and ArbOS version, the verifiers' addresses, code hashes and Wasm hashes, the guest commitment, the contract addresses, the claims, the proof and its staging transactions, and the receipt. In that run the batch executed and both counters changed. Before it, `eth_call` showed the chain rejecting compact signatures through `handleOps`, a policy denial with matching claims, a changed operation, part of the batch, and a locator with another proof hash. After it, the same batch failed on the consumed nonce.
@@ -143,6 +144,19 @@ A rejected source mutant often fails the bytecode check at a cut point rather th
 | 64 | 280,088 | 16,390,038 | 84,561,340 | 541,440 | 435,716 | 387,936 | 0.9 |
 
 One call to `verify`, as `eth_estimateGas` reports it for a transaction: 244,787 gas for the Stylus direct verifier and 303,773 for `LeanSphincsVerifierEVM`, both including the transaction's own cost for 7.7 KiB of calldata.
+
+Per operation:
+
+| Operations in the batch | Direct | Aggregated, verification only | Aggregated, with proof staging | Direct | Aggregated, with the proof |
+|---:|---:|---:|---:|---:|---:|
+| | **gas per operation** | **gas per operation** | **gas per operation** | **bytes per operation** | **bytes per operation** |
+| 1 | 364,327 | 6,733,865 | 74,214,149 | 8,548 | 311,572 |
+| 2 | 318,627 | 3,466,825 | 38,595,695 | 8,498 | 162,482 |
+| 4 | 304,307 | 1,769,984 | 20,142,455 | 8,473 | 85,337 |
+| 8 | 297,154 | 1,041,321 | 10,022,436 | 8,460 | 42,042 |
+| 16 | 280,072 | 613,207 | 5,152,499 | 8,460 | 21,602 |
+| 32 | 280,123 | 361,955 | 2,878,195 | 8,460 | 12,299 |
+| 64 | 280,088 | 256,094 | 1,577,365 | 8,460 | 6,808 |
 
 Gas is Nitro execution gas on a development chain whose parent-chain data price is set to zero, so it leaves out what publishing calldata costs. The bytes columns are what an operator has to publish. Direct batches above 8 operations do not fit one transaction, so their per-operation figure is measured on 8.
 

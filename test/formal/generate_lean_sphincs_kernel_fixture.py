@@ -1,11 +1,12 @@
 """Regenerate the fixtures of test/integration/LeanSphincsKernelAggregate.t.sol.
 
     kernel <checkout>   Kernel creation code, compiled by the pinned checkout's own settings.
-    proof <checkout>    A real aggregate proof for the claims the Kernel accounts make,
-                        accepted by the pinned Stylus backend's Rust core.
+    proof [checkout]    A real aggregate proof for the claims the Kernel accounts make,
+                        accepted by the Stylus backend's Rust core.
 
-The checkouts are zerodevapp/kernel and zerodevapp/project-sphincs at the revisions in
-upstream.lock. The seeds below are public test seeds.
+`kernel` takes a checkout of zerodevapp/kernel at the revision in upstream.lock. `proof` uses
+the crates in stylus/, or a checkout of zerodevapp/project-sphincs at the pinned revision.
+The seeds below are public test seeds.
 """
 
 import argparse
@@ -68,7 +69,7 @@ def proof(project):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("fixture", choices=("kernel", "proof"))
-    parser.add_argument("checkout", type=Path)
+    parser.add_argument("checkout", type=Path, nargs="?", default=ROOT)
     args = parser.parse_args()
     {"kernel": kernel, "proof": proof}[args.fixture](args.checkout.resolve())
 

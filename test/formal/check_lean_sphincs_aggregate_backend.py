@@ -1,4 +1,8 @@
-"""Run a real two-claim leanVM proof through the pinned Stylus backend's Rust core."""
+"""Run a real two-claim leanVM proof through the Stylus backend's Rust core.
+
+Uses the crates in stylus/. Given a checkout of project-sphincs at the revision in
+upstream.lock, uses that instead and checks that stylus/ is a copy of it.
+"""
 
 import argparse
 import json
@@ -40,29 +44,42 @@ def request(binary, command, payload):
     return json.loads(result.stdout)
 
 
+def scripts(project):
+    """Where the Stylus scripts are: this repository keeps them beside the crates."""
+    return "stylus/scripts" if project == ROOT else "scripts/stylus"
+
+
 def pinned(project):
     reference = json.loads((ROOT / "upstream.lock").read_text())["aggregate_integration_reference"]
+    if project == ROOT:
+        return reference
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project, text=True).strip()
     if revision != reference["revision"]:
         raise ValueError(f"Expected the pinned aggregate backend revision {reference['revision']}, got {revision}")
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=project, check=True)
+    check_copy(project)
     return reference
 
 
 def build(project):
-    """Build the pinned native prover and the guest-opening exporter."""
-    subprocess.run(["bash", "scripts/bootstrap.sh", "crypto"], cwd=project, check=True)
-    subprocess.run(["bash", "scripts/stylus/prepare-verifier.sh"], cwd=project, check=True)
-    subprocess.run(["cargo", "build", "--locked", "--release", "--bin", "sphincs"], cwd=project, check=True)
+    """Build the native prover and the guest-opening exporter."""
+    if project != ROOT:
+        subprocess.run(["bash", "scripts/bootstrap.sh", "crypto"], cwd=project, check=True)
+    subprocess.run(["bash", f"{scripts(project)}/prepare-verifier.sh"], cwd=project, check=True)
+    native = project / ("stylus/native" if project == ROOT else ".")
+    subprocess.run(["cargo", "build", "--locked", "--release", "--bin", "sphincs"], cwd=native, check=True)
     exporter = project / "stylus/guest-export"
     subprocess.run(["cargo", "build", "--manifest-path", exporter / "Cargo.toml", "--locked", "--release"], cwd=project, check=True)
-    return project / "target/release/sphincs", exporter / "target/release/lean-sphincs-stylus-guest-export"
+    return native / "target/release/sphincs", exporter / "target/release/lean-sphincs-stylus-guest-export"
 
 
 def check_copy(project):
     """The Stylus crates in this repository are the pinned checkout's, byte for byte."""
     files = subprocess.check_output(["git", "ls-files", "stylus"], cwd=project, text=True).split()
-    different = [name for name in files if (ROOT / name).read_bytes() != (project / name).read_bytes()]
+    pairs = [(name, name) for name in files] + [
+        (f"stylus/native/{name}", f"crates/native/{name}") for name in ("src/lib.rs", "src/main.rs")
+    ] + [("stylus/native/Cargo.lock", "Cargo.lock"), ("stylus/native/rust-toolchain.toml", "rust-toolchain.toml")]
+    different = [here for here, there in pairs if (ROOT / here).read_bytes() != (project / there).read_bytes()]
     if not files or different:
         raise ValueError(f"stylus/ differs from the pinned project-sphincs: {different}")
 
@@ -86,7 +103,6 @@ def prove_and_check(project, reference, signatures):
 
     Returns the claims and the proof exactly as the backend accepted them."""
     prover, exporter = build(project)
-    check_copy(project)
     check_guest(project, reference, exporter)
     native = request(prover, "prove", {"signatures": signatures, "threads": 2})
     proof = {field: native[field] for field in ("claims", "proof")}
@@ -118,7 +134,7 @@ def prove_and_check(project, reference, signatures):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="Checkout of project-sphincs at the revision in upstream.lock")
+    parser.add_argument("project", type=Path, nargs="?", default=ROOT, help="Checkout of project-sphincs at the revision in upstream.lock")
     project = parser.parse_args().project.resolve()
     prove_and_check(project, pinned(project), fixture_claims())
 
