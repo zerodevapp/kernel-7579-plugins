@@ -125,8 +125,9 @@ python3 test/formal/lean_sphincs_proof_engine.py interpreter    # one minute
 ```
 
 - **The EVM interpreter as a plain EVM.** With concrete calldata and real Keccak, the interpreter of `lean_sphincs_bytecode.py` runs the compiled verifier on the known answer, the 36 native vectors, and damaged copies of the valid ones. It returns the native verdict on every vector and the reference's answer on every damaged copy, 149 calls in all. Foundry runs the same vectors on a real EVM.
-- **Source mutants.** 16 changes of `LeanSphincsVerifierEVM.sol`, each compiled as the contract is. The Yul check and the bytecode check each reject every one.
-- **Bytecode mutants.** One PUSH immediate of the compiled runtime changed in place, which keeps every jump destination, for every twelfth PUSH: 14 mutants. The bytecode check rejects 11. It accepts 3, each equivalent for the calls the proof covers; `EQUIVALENT_PUSHES` in the script gives the reason for each.
+- **Source mutants.** 17 changes of `LeanSphincsVerifierEVM.sol`, each compiled as the contract is. The Yul check and the bytecode check each reject every one.
+- **Bytecode mutants.** One PUSH immediate of the compiled runtime changed in place, which keeps every jump destination, for every twelfth PUSH: 14 mutants. The bytecode check rejects 12. It accepts 2, each equivalent for the calls the proof covers; `EQUIVALENT_PUSHES` in the script gives the reason for each.
+- **Unrolled mutants.** 16 changes of `LeanSphincsVerifierUnrolled.sol`. `lean_sphincs_unrolled_yul.py` rejects every one.
 - **Verity mutants.** 10 changes of the Yul generated from the Verity verifier. `lean_sphincs_verity_yul.py` rejects every one.
 
 A rejected source mutant often fails the bytecode check at a cut point rather than at a hash, because the change moves the code. The bytecode mutants are there for that reason: they keep the layout, and most fail at a hash comparison or the final answer.

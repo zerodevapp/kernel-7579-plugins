@@ -87,9 +87,7 @@ VERITY_MUTANTS = [
 EQUIVALENT_PUSHES = {
     0x005E: "the revert target of an ABI check. Only a malformed call jumps there, which the proof "
             "assumes away, and that call fails either way: by revert, or by an invalid jump.",
-    0x0303: "the word for H_msg's counter 1, stored at work+80. Its low byte lands at work+111, "
-            "outside the 84 bytes hashed, and `mstore(list, pk)` overwrites it before any read.",
-    0x0524: "not code: bytes of the compiler's metadata after the last instruction.",
+    0x0516: "not code: bytes of the compiler's metadata after the last instruction.",
 }
 
 
