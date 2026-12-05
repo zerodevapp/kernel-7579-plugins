@@ -1,0 +1,1 @@
+{"contract": "LeanSphincsSigner", "storageNamespace": null, "fields": [{"name": "publicKeys", "slot": "0", "type": "mapping"}, {"name": "installed", "slot": "1", "type": "mapping"}, {"name": "installedCount", "slot": "2", "type": "mapping"}]}

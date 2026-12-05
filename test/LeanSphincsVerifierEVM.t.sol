@@ -73,4 +73,71 @@ contract LeanSphincsVerifierEVMTest is Test {
         assertEq(validator.validateUserOp(op, KAT_MESSAGE), 1);
         assertEq(validator.isValidSignatureWithSender(address(this), KAT_MESSAGE, op.signature), bytes4(0xffffffff));
     }
+
+    // A second key (seed 0x5a..5a) and two signatures made by the upstream Rust `lean_sphincs`
+    // over digests chosen here, independent of the upstream vectors above.
+    string private constant END_TO_END = "test/fixtures/lean_sphincs_end_to_end.hex";
+    bytes32 private constant DIGEST_1 = 0xb3bcea8a353c5c315afc44c79de9082a23f7064c529a28dd8ce79d25d98e7b4b;
+    bytes32 private constant DIGEST_2 = 0x80168bcaf135e7bc5598f3155c7f462d631237f6db08cbdcd3ad0f7d8afe0d05;
+
+    function _endToEnd() private returns (bytes32 pk, bytes memory first, bytes memory second) {
+        pk = vm.parseBytes32(string.concat("0x", vm.readLine(END_TO_END)));
+        first = vm.parseBytes(string.concat("0x", vm.readLine(END_TO_END)));
+        second = vm.parseBytes(string.concat("0x", vm.readLine(END_TO_END)));
+        vm.closeFile(END_TO_END);
+    }
+
+    function testIndependentSignaturesVerify() public {
+        (bytes32 pk, bytes memory first, bytes memory second) = _endToEnd();
+        assertTrue(verifier.verify(pk, DIGEST_1, first));
+        assertTrue(verifier.verify(pk, DIGEST_2, second));
+        // each signature is for its own digest, and for this key
+        assertFalse(verifier.verify(pk, DIGEST_2, first));
+        assertFalse(verifier.verify(pk, DIGEST_1, second));
+        (bytes32 other,) = _kat();
+        assertFalse(verifier.verify(other, DIGEST_1, first));
+    }
+
+    function testFuzzRejectsAnyOtherKeyOrDigest(bytes32 pk, bytes32 digest) public {
+        (bytes32 realKey, bytes memory signature,) = _endToEnd();
+        vm.assume(pk != realKey || digest != DIGEST_1);
+        assertFalse(verifier.verify(pk, digest, signature));
+    }
+
+    function testFuzzRejectsAnyOtherLength(uint16 length, uint8 filler) public {
+        vm.assume(length != 7740);
+        (bytes32 pk, bytes memory signature,) = _endToEnd();
+        bytes memory resized = new bytes(length);
+        for (uint256 i; i < length; ++i) {
+            resized[i] = i < signature.length ? signature[i] : bytes1(filler);
+        }
+        assertFalse(verifier.verify(pk, DIGEST_1, resized));
+    }
+
+    function testFuzzRejectsRandomSignatures(bytes32 seed) public {
+        (bytes32 pk,,) = _endToEnd();
+        bytes memory signature = new bytes(7740);
+        for (uint256 i; i < 7740; i += 32) {
+            bytes32 word = keccak256(abi.encode(seed, i));
+            for (uint256 j; j < 32 && i + j < 7740; ++j) {
+                signature[i + j] = word[j];
+            }
+        }
+        assertFalse(verifier.verify(pk, DIGEST_1, signature));
+    }
+
+    function testVerifyIgnoresDirtyMemoryAndIsRepeatable() public {
+        (bytes32 pk, bytes memory signature,) = _endToEnd();
+        // fill scratch space and free memory with ones before each call
+        assembly ("memory-safe") {
+            mstore(0, not(0))
+            mstore(0x20, not(0))
+            let free := mload(0x40)
+            for { let i := 0 } lt(i, 2048) { i := add(i, 32) } { mstore(add(free, i), not(0)) }
+        }
+        assertTrue(verifier.verify(pk, DIGEST_1, signature));
+        assertTrue(verifier.verify(pk, DIGEST_1, signature));
+        assertFalse(verifier.verify(pk, DIGEST_2, signature));
+        assertTrue(verifier.verify(pk, DIGEST_1, signature));
+    }
 }
