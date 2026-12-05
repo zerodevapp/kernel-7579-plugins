@@ -1,32 +1,34 @@
 # leanSPHINCS modules in Verity
 
-`LeanSphincsValidator` and `LeanSphincsSigner`, written in
+`LeanSphincsValidator`, `LeanSphincsSigner` and `LeanSphincsVerifier`, written in
 [Verity](https://github.com/lfglabs-dev/verity) (a Lean 4 language for smart contracts), with
-Lean proofs of their security properties and a Foundry suite that runs unchanged against these
-builds and the Solidity builds in `src/`.
-
-`LeanSphincsAggregator` and `LeanSphincsVerifierEVM` stay in Solidity (see
-[Not ported](#not-ported)).
+Lean proofs of their properties and Foundry suites that run against these builds and the
+Solidity builds in `src/`. The aggregator's heap sort is proved here too, on a transcription.
 
 | Path | What it is |
 |---|---|
-| `LeanSphincs/Validator.lean`, `LeanSphincs/Signer.lean` | The contracts |
+| `LeanSphincs/Validator.lean`, `LeanSphincs/Signer.lean`, `LeanSphincs/Verifier.lean` | The contracts |
 | `LeanSphincs/VerifyModule.lean` | The call to `ILeanSphincsVerifier.verify`, as a Verity external call module |
-| `LeanSphincs/Spec.lean`, `LeanSphincs/SignerSpec.lean` | The specification: storage views, the envelope, the digests, what each answer means |
+| `LeanSphincs/Spec.lean`, `LeanSphincs/SignerSpec.lean` | Validator and signer specification: storage views, the envelope, the digests, what each answer means |
 | `LeanSphincs/LifecycleProofs.lean`, `LeanSphincs/SignerLifecycleProofs.lean` | `onInstall`, `replaceKey`, `onUninstall`, the views |
 | `LeanSphincs/ValidatorProofs.lean`, `LeanSphincs/SignerProofs.lean` | User-operation and ERC-1271 validation |
-| `LeanSphincs/Witness.lean` | The model run on concrete worlds: every answer the theorems speak of is reached |
-| `LeanSphincs/Kit.lean`, `LeanSphincs/Memory.lean` | Lemmas the proofs share |
+| `LeanSphincs/VerifierSpec.lean` | leanSPHINCS verification as a function, with no memory and no state |
+| `LeanSphincs/VerifierProofs.lean` | The verifier contract computes that function |
+| `VerifierSpecCheck.lean` | Runs the specification and the contract's model on the natively judged vectors |
+| `LeanSphincs/HeapSort.lean` | The aggregator's heap sort, transcribed, and its correctness for every batch size |
+| `LeanSphincs/Witness.lean` | The validator and signer models run on concrete worlds: every answer the theorems speak of is reached |
+| `LeanSphincs/Kit.lean`, `LeanSphincs/Memory.lean`, `LeanSphincs/VerifierKit.lean` | Lemmas the proofs share |
 | `artifacts/` | Generated Yul, ABI, creation bytecode and Verity's trust report |
 | `scripts/build-evm.sh` | Verity → Yul → bytecode (solc 0.8.30 `--strict-assembly`, prague) |
 | `scripts/Axioms.lean` | The axioms every theorem below depends on |
 | `scripts/gates.sh` | Runs every check except the mutants; silent, exit 0 = all pass |
-| `scripts/mutate.py` | 48 mutants, each checked against the tests and the proofs |
+| `scripts/mutate.py` | 58 mutants, each checked against the tests and the proofs |
 | `../test/verity/` | The Foundry suites |
 
 ## The contracts
 
-Same ABI, events, errors and wire format as the Solidity contracts. Three choices differ:
+The validator and the signer have the same ABI, events, errors and wire format as the Solidity
+contracts. Three choices differ:
 
 - The envelope is parsed as a 4-byte tag (`PROFILE ‖ mode`) and a 32-byte key read at byte 4,
   instead of a profile, a mode and a calldata slice. The accepted envelopes are the same.
@@ -37,6 +39,12 @@ Same ABI, events, errors and wire format as the Solidity contracts. Three choice
   encodings that Solidity's rejects: a struct running past the end of calldata, a sender with
   dirty high bits, a signature running past the end. The differential fuzz found this. The
   guards reject them as Solidity does, in the same order.
+
+The verifier implements `ILeanSphincsVerifier`, like `src/utils/LeanSphincsVerifierEVM.sol`,
+with the same hash inputs and the same memory layout. It copies the signature to memory once
+instead of reading calldata, and where the Solidity verifier returns `false` as soon as a
+checksum fails, it finishes the computation first. It costs about 188,000 gas a call against
+160,000.
 
 ## Proved
 
@@ -84,24 +92,67 @@ and every theorem would hold vacuously.
 Every theorem depends only on Lean's standard axioms (`propext`, `Classical.choice`,
 `Quot.sound`); there is no `sorry` and no `native_decide`.
 
+### The verifier
+
+`VerifierProofs.verify_eq_spec`: for every public key, digest, signature and state, `verify`
+succeeds and returns `VerifierSpec.verify publicKey digest signature`. The hypotheses are that
+the free-memory pointer plus 9,100 is below 2^256 and that the signature is shorter than 2^256
+bytes. This is total: `verify` never reverts.
+
+`VerifierSpec.verify` is leanSPHINCS verification written as a function: `H_msg`, the 24 FORS
+trees, and three hypertree layers of WOTS+C chains and authentication paths, over byte strings
+and words. It has no memory, no pointers and no loops over state, so it can be read against
+the scheme. The proof establishes that the contract's memory handling (overlapping writes,
+the root and chain-end lists, the offsets into the signature) and its loops compute exactly
+that function.
+
+What makes the specification leanSPHINCS is not proved: `lake exe verifier-spec-check` runs it,
+and the contract's executable model, on the 36 cases the native Rust `lean_sphincs` judged
+(EthLib vectors and generated ones), the upstream known answer and three more, and both agree
+with every native verdict.
+
+### The aggregator's heap sort
+
+`LeanSphincs/HeapSort.lean` transcribes `_siftDown` and the two loops of `claimsFor`, for any
+linear order, and proves for every batch size:
+
+| Theorem | Statement |
+|---|---|
+| `sort_perm` | The sorted claims are a permutation of the claims. |
+| `sort_pairwise` | They are in non-decreasing order. |
+| `sort_canonical` | Two batches holding the same claims, in any order, sort to the same list. |
+| `less_iff_lex` | `_less` is the strict lexicographic order on `(publicKey, digest)`. |
+
+The transcription is by hand; nothing ties it to the Solidity source or its bytecode except
+`../test/verity/LeanSphincsAggregatorSort.t.sol`, which checks `claimsFor` against an
+independent insertion sort up to the 256-operation limit, with many equal keys, and under
+shuffles of the batch.
+
 ### Not vacuous
 
-The theorems say what a successful call implies. `LeanSphincs/Witness.lean` runs the same model
-on concrete worlds and checks, by evaluation, that each answer is reached: install, replace and
-uninstall succeed; a direct signature answers 0 when the verifier accepts and 1 when it does
-not; original and compact envelopes answer the aggregator; ERC-1271 answers the magic value;
-a malformed `id`, another permission and an uninstalled caller are rejected. These are
-`#guard`s, not theorems: there is no proof of when a call succeeds in general.
+The validator and signer theorems say what a successful call implies.
+`LeanSphincs/Witness.lean` runs the same model on concrete worlds and checks, by evaluation,
+that each answer is reached: install, replace and uninstall succeed; a direct signature answers
+0 when the verifier accepts and 1 when it does not; original and compact envelopes answer the
+aggregator; ERC-1271 answers the magic value; a malformed `id`, another permission and an
+uninstalled caller are rejected. These are `#guard`s, not theorems: there is no proof of when a
+validator or signer call succeeds in general. (The verifier's theorem needs no such check: it
+says `verify` always succeeds, and with which answer.)
 
 ## Tested, not proved
 
 `../test/verity/` runs on the bytecode. One suite per contract is instantiated once per build.
 
-- **Scenarios** (20 for the validator, 19 for the signer, per build): deployment checks, the
+- **Scenarios** (22 for the validator, 21 for the signer, per build): deployment checks, the
   key lifecycle with events and reverts, direct and aggregated validation, ERC-1271, an
-  uninstalled account naming the zero key, dirty `bytes4` arguments, and a verifier that
-  reverts, answers a non-bool or answers short. The mock verifier accepts one exact
-  `(key, digest, signature)` and requires the call to be byte for byte Solidity's encoding.
+  uninstalled account naming the zero key, dirty `bytes4` arguments, malformed user-operation
+  calldata, and a verifier that reverts, answers a non-bool, answers short or answers nothing.
+  The mock verifier accepts one exact `(key, digest, signature)` and requires the call to be
+  byte for byte Solidity's encoding.
+- **The verifier** (`LeanSphincsVerifier.t.sol`): the known answer, the 36 native cases and two
+  more signatures; and the same call to the Verity and the Solidity verifier returns the same
+  bytes, over bit flips in the signature, the key and the digest, random signatures, any
+  length, and any key and digest.
 - **Real signatures** (`LeanSphincsEndToEnd.t.sol`): the real `LeanSphincsVerifierEVM` and
   two signatures made by the upstream Rust `lean_sphincs` over the digests the contracts
   compute. Each build accepts them, and rejects any bit flip in the signature or the hash,
@@ -120,11 +171,15 @@ a malformed `id`, another permission and an uninstalled caller are rejected. The
   three accounts, storage is what an independent record says, and `isInitialized` is "at
   least one key installed".
 
-`scripts/mutate.py` makes 48 mutants of the Verity sources, each weakening one check. Every
-mutant must fail the Foundry suite. Every mutant of a security check (V and S) must also break
-the proofs. Mutants of the ABI guards (G) and of the verifier module (M) cannot break the
-proofs, which say what a successful call implies and trust that module; they are caught by
-the tests alone.
+`scripts/mutate.py` makes 58 mutants of the Verity sources, each weakening one check or one
+step. Every mutant must fail the Foundry suite. Every mutant of a validator or signer check (V
+and S) or of the verifier (W) must also break the proofs. Mutants of the ABI guards (G) and of
+the verifier call module (M) cannot break the proofs, which say what a successful call implies
+and trust that module; they are caught by the tests alone. Three mutants are equivalent to the
+original and are listed as such in the script, with the reason. One is caught by the proofs
+only: dropping the verifier's WOTS+C checksum passes every test, because an input that tells
+the difference is a forgery nobody has; the specification has the checksum, so
+`verify_eq_spec` no longer holds.
 
 ## Trust base
 
@@ -144,29 +199,32 @@ the tests alone.
 
 ## Not proved
 
-- **Liveness in general.** See [Not vacuous](#not-vacuous).
+- **That the Solidity verifier computes leanSPHINCS.** The theorem is about the Verity
+  verifier. `LeanSphincsVerifierEVM.sol` is tied to it, and so to the specification, only by
+  the differential tests.
+- **That the specification is leanSPHINCS.** It agrees with the native implementation on 41
+  cases.
+- **The aggregator beyond its sort.** Decoding, the duplicate check, the calls to the
+  EntryPoint and to the verifiers, and the link from the transcribed sort to the Solidity code
+  are covered by tests and by the Halmos checks in `../test/halmos/`, not by Lean.
+- **Liveness of the validator and the signer in general.** See [Not vacuous](#not-vacuous).
 - **The ABI guards.** They only add reverts, so no theorem depends on them. That they match
   Solidity's decoder is tested.
-- **Equivalence with the Solidity builds.** Tested, not proved.
-- **leanSPHINCS itself.** "The verifier accepted" is about whatever contract sits at `VERIFIER`.
+- **Equivalence of the validator and the signer with the Solidity builds.** Tested.
+- **The cryptography.** That leanSPHINCS signatures cannot be forged is outside this work.
 
 ## Not ported
 
-- **`LeanSphincsAggregator`.** It takes an array of user operations, forwards each to
-  `EntryPoint.getUserOpHash`, heap-sorts the claims and re-encodes a `bytes[]`. Verity today
-  reads only the length of an array of dynamic structs, and proves almost nothing about loops.
-- **`LeanSphincsVerifierEVM`.** It is one assembly block of `keccak256` loops over calldata.
-  A port would be the same Yul inside `unsafe` blocks, with nothing proved about it.
-
-Both keep their Solidity tests; the verifier's were extended (independent signatures, wrong
-lengths, random signatures, dirty memory).
+- **`LeanSphincsAggregator`** stays in Solidity. It takes an array of user operations, forwards
+  each to `EntryPoint.getUserOpHash` and re-encodes a `bytes[]`; Verity today reads only the
+  length of an array of dynamic structs. Its sort is proved on a transcription (above).
 
 ## Reproduce
 
 ```sh
 cd verity
 lake exe cache get      # once: prebuilt Mathlib
-scripts/gates.sh        # silent, exit 0 = every check passed
+scripts/gates.sh        # silent, exit 0 = every check passed (about two minutes once built)
 scripts/mutate.py       # slow: rebuilds bytecode and proofs once per mutant
 ```
 

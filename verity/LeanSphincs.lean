@@ -10,3 +10,8 @@ import LeanSphincs.ValidatorProofs
 import LeanSphincs.SignerLifecycleProofs
 import LeanSphincs.SignerProofs
 import LeanSphincs.Witness
+import LeanSphincs.Verifier
+import LeanSphincs.VerifierSpec
+import LeanSphincs.VerifierKit
+import LeanSphincs.VerifierProofs
+import LeanSphincs.HeapSort

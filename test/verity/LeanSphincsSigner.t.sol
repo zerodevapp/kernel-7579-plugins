@@ -245,6 +245,33 @@ abstract contract LeanSphincsSignerSuite is LeanSphincsEnvelopes {
         assertEq(signer.checkSignature(id, address(1), hash, direct), bytes4(0xffffffff));
     }
 
+    /// Calldata the Solidity ABI decoder rejects must revert, not be read as something else.
+    function test_MalformedUserOperationCalldataReverts() public {
+        PackedUserOperation memory op = _op(0, _envelope(0, KEY, _witness("w")));
+        bytes memory data =
+            abi.encodeCall(ILeanSphincsSigner.checkUserOpSignature, (bytes32(PERMISSION), op, bytes32(0)));
+        // the struct starts at byte 100 and its head is 288 bytes
+        _revertsEmpty(address(signer), _cut(data, 100 + 287));
+        _revertsEmpty(address(signer), _cut(data, 100 + 32));
+        bytes memory dirty = bytes.concat(data);
+        dirty[100 + 11] = 0x01;
+        _revertsEmpty(address(signer), dirty);
+        _revertsEmpty(address(signer), _cut(data, data.length - 32));
+        bytes memory far = bytes.concat(data);
+        far[36 + 23] = 0x01;
+        _revertsEmpty(address(signer), far);
+        (bool ok,) = address(signer).call(data);
+        assertTrue(ok);
+        // a truncated head reverts even for a caller, or an id, the signer would reject anyway
+        vm.startPrank(address(0xa11ce));
+        _revertsEmpty(address(signer), _cut(data, 100 + 287));
+        _revertsEmpty(address(signer), _cut(data, 100 + 32));
+        vm.stopPrank();
+        bytes memory badId = bytes.concat(data);
+        badId[4 + 31] = 0x01;
+        _revertsEmpty(address(signer), _cut(badId, 100 + 287));
+    }
+
     function test_AggregatedModesReturnTheAggregator() public {
         bytes32 id = bytes32(PERMISSION);
         PackedUserOperation memory compact = _op(0, _envelope(2, KEY, ""));
@@ -310,6 +337,29 @@ abstract contract LeanSphincsSignerSuite is LeanSphincsEnvelopes {
         raw.set(hex"01", false);
         vm.expectRevert(bytes(""));
         s.checkUserOpSignature(id, op, 0);
+    }
+
+    /// A verifier that answers nothing must revert, whatever is left in scratch memory.
+    function test_EmptyVerifierAnswerRevertsForAnyAccount() public {
+        RawVerifier raw = new RawVerifier();
+        (address a,) = _create(address(raw), address(0));
+        ILeanSphincsSigner s = ILeanSphincsSigner(a);
+        raw.set("", false);
+        address[3] memory accounts = [address(0), address(1), address(0xa11ce)];
+        bytes4[2] memory permissions = [bytes4(0), PERMISSION];
+        for (uint256 i; i < accounts.length; ++i) {
+            for (uint256 j; j < permissions.length; ++j) {
+                vm.startPrank(accounts[i]);
+                s.onInstall(abi.encodePacked(permissions[j], KEY));
+                PackedUserOperation memory op = _op(0, _envelope(0, KEY, _witness("w")));
+                op.sender = accounts[i];
+                vm.expectRevert(bytes(""));
+                s.checkUserOpSignature(bytes32(permissions[j]), op, 0);
+                vm.expectRevert(bytes(""));
+                s.checkSignature(bytes32(permissions[j]), address(this), 0, op.signature);
+                vm.stopPrank();
+            }
+        }
     }
 
     // ---- ERC-1271 ----

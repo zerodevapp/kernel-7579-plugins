@@ -97,6 +97,19 @@ abstract contract LeanSphincsEnvelopes is Test {
         }
     }
 
+    function _cut(bytes memory data, uint256 length) internal pure returns (bytes memory out) {
+        out = new bytes(length);
+        for (uint256 i; i < length; ++i) {
+            out[i] = data[i];
+        }
+    }
+
+    function _revertsEmpty(address target, bytes memory data) internal {
+        (bool ok, bytes memory out) = target.call(data);
+        assertFalse(ok, "malformed calldata was accepted");
+        assertEq(out.length, 0);
+    }
+
     function _op(uint256 nonce, bytes memory signature) internal view returns (PackedUserOperation memory op) {
         op.sender = address(this);
         op.nonce = nonce;
@@ -317,6 +330,33 @@ abstract contract LeanSphincsValidatorSuite is LeanSphincsEnvelopes {
         );
     }
 
+    /// Calldata the Solidity ABI decoder rejects must revert, not be read as something else.
+    function test_MalformedUserOperationCalldataReverts() public {
+        PackedUserOperation memory op = _op(0, _envelope(0, KEY, _witness("w")));
+        bytes memory data = abi.encodeCall(ILeanSphincsValidator.validateUserOp, (op, bytes32(0)));
+        // the struct starts at byte 68 and its head is 288 bytes
+        _revertsEmpty(address(validator), _cut(data, 68 + 287));
+        _revertsEmpty(address(validator), _cut(data, 68 + 32));
+        // a sender with a bit set above its 160
+        bytes memory dirty = bytes.concat(data);
+        dirty[68 + 11] = 0x01;
+        _revertsEmpty(address(validator), dirty);
+        // a signature that runs one byte past the end of calldata
+        _revertsEmpty(address(validator), _cut(data, data.length - 32));
+        // a struct offset beyond 64 bits
+        bytes memory far = bytes.concat(data);
+        far[4 + 23] = 0x01;
+        _revertsEmpty(address(validator), far);
+        // untouched, the call is fine
+        (bool ok,) = address(validator).call(data);
+        assertTrue(ok);
+        // a truncated head reverts even for a caller the validator would reject anyway
+        vm.startPrank(address(0xa11ce));
+        _revertsEmpty(address(validator), _cut(data, 68 + 287));
+        _revertsEmpty(address(validator), _cut(data, 68 + 32));
+        vm.stopPrank();
+    }
+
     function test_AggregatedModesReturnTheAggregator() public {
         bytes32 hash = keccak256("userOpHash");
         PackedUserOperation memory compact = _op(0, _envelope(2, KEY, ""));
@@ -376,6 +416,28 @@ abstract contract LeanSphincsValidatorSuite is LeanSphincsEnvelopes {
         raw.set(hex"01", false);
         vm.expectRevert(bytes(""));
         v.validateUserOp(op, 0);
+    }
+
+    /// A verifier that answers nothing must revert, whatever is left in memory. Accounts 0 and
+    /// 1 matter: their address is the last word written to scratch memory, where a careless
+    /// decoder would read the "answer".
+    function test_EmptyVerifierAnswerRevertsForAnyAccount() public {
+        RawVerifier raw = new RawVerifier();
+        (address a,) = _create(address(raw), address(0));
+        ILeanSphincsValidator v = ILeanSphincsValidator(a);
+        raw.set("", false);
+        address[3] memory accounts = [address(0), address(1), address(0xa11ce)];
+        for (uint256 i; i < accounts.length; ++i) {
+            vm.startPrank(accounts[i]);
+            v.onInstall(abi.encodePacked(KEY));
+            PackedUserOperation memory op = _op(0, _envelope(0, KEY, _witness("w")));
+            op.sender = accounts[i];
+            vm.expectRevert(bytes(""));
+            v.validateUserOp(op, 0);
+            vm.expectRevert(bytes(""));
+            v.isValidSignatureWithSender(address(this), 0, op.signature);
+            vm.stopPrank();
+        }
     }
 
     // ---- ERC-1271 ----

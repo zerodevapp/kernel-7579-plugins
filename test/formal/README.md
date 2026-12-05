@@ -42,3 +42,8 @@ The host check executes the pinned backend's proof verifier. It leaves the deplo
 The wrapper, heap-sort, and duplicate-check proofs link their inductive models to the Solidity and Yul source spans recorded by the compiler. They prove the parser's local transition equivalence, the sorting and serialization invariants, and the linear-probing invariants. They rely on Solidity's checked arithmetic and tuple assignment semantics and the library receiving compiler-allocated arrays. The compiled-bytecode interpreter applies to the direct verifier alone.
 
 Halmos models Keccak without collisions for the dispatch and aggregation checks. The direct equivalence proof requires only that both implementations use the same hash function. It does not prove cryptographic security of the signature scheme or proof system.
+
+`verity/` holds a second, independent line of proof in Lean; see `verity/README.md`.
+
+- A verifier written in Verity is proved to compute a Lean specification of leanSPHINCS verification for every input. The Solidity `LeanSphincsVerifierEVM` is tied to that verifier by differential tests, not by proof.
+- The aggregator's heap sort is proved correct for every batch size on a hand transcription, and tested against `claimsFor` up to 256 operations.

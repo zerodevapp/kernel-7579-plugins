@@ -16,3 +16,9 @@ lean_lib «LeanSphincs» where
 lean_exe «ls-compile» where
   root := `LSCompile
   supportInterpreter := true
+
+/-- Runs the verifier specification and model on the upstream vectors:
+`lake exe verifier-spec-check ../test/fixtures`. -/
+lean_exe «verifier-spec-check» where
+  root := `VerifierSpecCheck
+  supportInterpreter := true

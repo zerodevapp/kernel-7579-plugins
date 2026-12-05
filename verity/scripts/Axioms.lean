@@ -24,3 +24,9 @@ open LeanSphincs
 #print axioms SignerProofs.checkUserOpSignature_keepsStorage
 #print axioms SignerProofs.checkSignature_result
 #print axioms SignerProofs.checkSignature_magic
+#print axioms VerifierProofs.verify_eq_spec
+#print axioms HeapSort.sort_rearr
+#print axioms HeapSort.sort_sorted
+#print axioms HeapSort.sort_perm
+#print axioms HeapSort.sort_pairwise
+#print axioms HeapSort.sort_canonical

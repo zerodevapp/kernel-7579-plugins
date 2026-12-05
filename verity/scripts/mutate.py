@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Mutation check. Each mutant weakens one check of the Verity sources. A mutant is killed by
 the tests when the Foundry suite fails on its bytecode, and by the proofs when `lake build`
-fails. Every mutant must be killed by the tests. A V or S mutant (a security check of a
-contract) must also be killed by the proofs. G mutants (ABI-strictness guards, which only add
+fails. Every mutant must be killed by the tests. A V, S or W mutant (a security check of a
+contract, or a step of the verifier) must also be killed by the proofs. G mutants (ABI-strictness guards, which only add
 reverts) and M mutants (the hand-written verifier module, which the proofs trust) cannot be:
 the theorems say what a successful call implies.
 
@@ -14,6 +14,7 @@ import os, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 V, S, M = "LeanSphincs/Validator.lean", "LeanSphincs/Signer.lean", "LeanSphincs/VerifyModule.lean"
+W = "LeanSphincs/Verifier.lean"
 
 # (id, file, occurrence (0-based), old, new, what it weakens)
 MUTANTS = [
@@ -60,6 +61,16 @@ MUTANTS = [
     ("G3", V, 0, "if sgt (add (add tail rel) 32) (sub calldatasize length) then", "if sgt (add (add tail rel) 32) calldatasize then", "signature past the end of calldata"),
     ("G4", S, 0, "if slt (sub calldatasize start) 288 then", "if slt (sub calldatasize start) 0 then", "signer: user-op head past the end of calldata"),
     ("G5", S, 0, "if sgt (add (add tail rel) 32) (sub calldatasize length) then", "if sgt (add (add tail rel) 32) calldatasize then", "signer: signature past the end of calldata"),
+    ("W1", W, 0, 'forEach "level" 10 (do', 'forEach "level" 9 (do', "verifier: FORS trees of height 9"),
+    ("W2", W, 0, "(bitOr forsTree (bitOr (shl 32 (add level 1)) parent))", "(bitOr forsTree (bitOr (shl 32 level) parent))", "verifier: FORS node address one level low"),
+    ("W3", W, 0, "if sum != 128 then", "if sum != 127 then", "verifier: checksum 127"),
+    ("W4", W, 0, "if bitAnd index 1 == 0 then", "if bitAnd index 1 != 0 then", "verifier: children swapped"),
+    ("W5", W, 0, 'forEach "step" (sub 3 digit) (do', 'forEach "step" (sub 2 digit) (do', "verifier: chains one step short"),
+    ("W6", W, 0, "(add (add sig 4240) (mul 1156 layer))", "(add (add sig 4240) (mul 1155 layer))", "verifier: layers read one byte early"),
+    ("W7", W, 0, "return (ok == 1 && shr 128 node == bitAnd publicKey low128)", "return (shr 128 node == bitAnd publicKey low128)", "verifier: checksum ignored"),
+    ("W8", W, 0, "return (ok == 1 && shr 128 node == bitAnd publicKey low128)", "return (ok == 1)", "verifier: root not compared"),
+    ("W9", W, 0, "mstore (add work 48) digest", "mstore (add work 48) 0", "verifier: digest not hashed"),
+    ("W10", W, 0, "if bytesLength signature != signatureBytes then", "if bytesLength signature < signatureBytes then", "verifier: longer signatures accepted"),
     ("M1", M, 0, 'stmt "mstore" [call "add" [id "__lsv_sig", id "__lsv_len"], lit 0],', "", "ABI padding not zeroed"),
     ("M2", M, 0, 'stmt "mstore" [call "add" [id "__lsv_ptr", lit 68], lit 96],', 'stmt "mstore" [call "add" [id "__lsv_ptr", lit 68], lit 64],', "wrong bytes offset"),
     ("M3", M, 0, 'YulStmt.if_ (call "gt" [id resultVar, lit 1]) [stmt "revert" [lit 0, lit 0]]]]', "]]", "non-bool answer accepted"),
@@ -67,6 +78,21 @@ MUTANTS = [
     ("M5", M, 0, 'stmt "mstore" [call "add" [id "__lsv_ptr", lit 36], digest],', 'stmt "mstore" [call "add" [id "__lsv_ptr", lit 36], pk],', "digest replaced by the key"),
 ]
 MUTANTS = [m for m in MUTANTS if m[5] is not None]
+
+# Mutants no call can tell apart from the original. The signer keys its storage by the whole
+# 32-byte id, so an id that is not a permission finds no key and is rejected with or without
+# the explicit check. The proofs still require the check: `IsPermission` is part of every
+# accepting answer.
+#
+# M1 removes the zeroing of the ABI padding after the signature. The contracts never write
+# that memory before the call, and memory starts zeroed, so the padding is zero either way.
+EQUIVALENT = {"S1", "S2", "M1"}
+
+# Mutants only the proofs can catch. W7 drops the WOTS+C checksum. A signature that passes
+# every other check but fails the checksum would need 64 hash chains that all run forwards for
+# a second counter: no test vector has one, and finding one is the forgery the checksum exists
+# to prevent. The specification has the checksum, so the equivalence proof breaks.
+PROOF_ONLY = {"W7"}
 
 
 def run(cmd, cwd):
@@ -106,6 +132,10 @@ def main():
                 "killed" if run(["lake", "build", "LeanSphincs"], ROOT) != 0 else "SURVIVED")
         finally:
             path.write_text(original)
+        if name in EQUIVALENT and tests == "SURVIVED":
+            tests = "equivalent"
+        if name in PROOF_ONLY and tests == "SURVIVED" and proofs == "killed":
+            tests = "cannot tell"
         print(f"{name}: tests {tests}, proofs {proofs} - {what}", flush=True)
         if "SURVIVED" in (tests, proofs) or not built:
             failed.append(name)
