@@ -140,6 +140,18 @@ def batch(results, target):
     )
 
 
+def projection(results, target):
+    print(f"### One operation by signature size, no verification, {target}\n")
+    rows = []
+    for size, run in sorted(results.get("projection", {}).items(), key=lambda item: -int(item[0])):
+        fresh, active = run["fresh"], run["active"]
+        row = [int(size), run["validation"]["validateUserOpGas"], fresh["total"]["gasUsed"], active["total"]["gasUsed"],
+               fresh["total"]["calldataBytes"], fresh["packedOperationBytes"]]
+        rows.append(row + [active["receipts"][0].get("floorGas", "")])
+    table(["Signature field bytes", "`validateUserOp` gas", "Operation gas, fresh account", "Operation gas, active account",
+           "Transaction calldata bytes", "Packed operation bytes", "EIP-7623 floor"], rows)
+
+
 def main():
     anvil = json.loads((BENCH / "anvil.json").read_text())
     nitro = json.loads((BENCH / "nitro.json").read_text())
@@ -155,6 +167,8 @@ def main():
     sweep(nitro)
     batch(anvil, ethereum)
     batch(nitro, arbitrum)
+    projection(anvil, ethereum)
+    projection(nitro, arbitrum)
     print("### Limits met\n")
     print(json.dumps({"nitroTransactionLimit": nitro.get("transactionLimit"), "inline": [
         {key: value for key, value in run.items() if key != "handleAggregatedOps"} for run in nitro.get("inline", [])

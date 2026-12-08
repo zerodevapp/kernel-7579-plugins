@@ -4835,5 +4835,101 @@
   "ecdsa": {
    "validateUserOpGas": 28370
   }
+ },
+ "projection": {
+  "7776": {
+   "validation": {
+    "validateUserOpGas": 31192
+   },
+   "fresh": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 8416,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 258357,
+     "calldataBytes": 8548,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0x9538e5c357d0e94f795f0aec28d43890d1518a41e902a0976d733235f5ba5193",
+      "blockNumber": 2257,
+      "gasUsed": 258357,
+      "calldataBytes": 8548,
+      "calldataZeroBytes": 713,
+      "seconds": 0.19
+     }
+    ]
+   },
+   "active": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 8416,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 224169,
+     "calldataBytes": 8548,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0xcbb24419aa508e9c46ee264e064ff980d975ec336e098163c4d00ca06a496c0a",
+      "blockNumber": 2258,
+      "gasUsed": 224169,
+      "calldataBytes": 8548,
+      "calldataZeroBytes": 712,
+      "seconds": 0.18
+     }
+    ]
+   }
+  },
+  "5736": {
+   "validation": {
+    "validateUserOpGas": 28674
+   },
+   "fresh": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 6400,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 223409,
+     "calldataBytes": 6532,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0x8bec4d4ffd0e01d340d189b2e84178a4bf53c467c11dfbf3aec9d7676dd75e00",
+      "blockNumber": 2261,
+      "gasUsed": 223409,
+      "calldataBytes": 6532,
+      "calldataZeroBytes": 727,
+      "seconds": 0.17
+     }
+    ]
+   },
+   "active": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 6400,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 189221,
+     "calldataBytes": 6532,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0x4ca1ad30ee34b9c83de8b74c0b751c2a2ae852ae1472562bf288e39de2319cee",
+      "blockNumber": 2262,
+      "gasUsed": 189221,
+      "calldataBytes": 6532,
+      "calldataZeroBytes": 726,
+      "seconds": 0.18
+     }
+    ]
+   }
+  }
  }
 }

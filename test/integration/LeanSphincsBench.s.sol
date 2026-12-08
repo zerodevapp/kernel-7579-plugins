@@ -42,6 +42,27 @@ contract GasProbe {
     }
 }
 
+/// @dev A root validator that accepts every operation without reading its signature. An
+/// operation through it costs what its bytes cost, with no verification: the part of a
+/// signature profile's cost that is known from the signature's size alone.
+contract SizeOnlyValidator {
+    function onInstall(bytes calldata) external payable {}
+
+    function onUninstall(bytes calldata) external payable {}
+
+    function isModuleType(uint256 typeID) external pure returns (bool) {
+        return typeID == 1;
+    }
+
+    function isInitialized(address) external pure returns (bool) {
+        return true;
+    }
+
+    function validateUserOp(PackedUserOperation calldata, bytes32) external payable returns (uint256) {
+        return 0;
+    }
+}
+
 /// @dev Creates and funds many Kernel accounts in one transaction.
 contract Provisioner {
     function provision(
@@ -65,16 +86,18 @@ contract Provisioner {
 /// @dev Contracts and calldata for `test/formal/bench_lean_sphincs.py`. Forge cannot run a
 /// Stylus program, so this only creates contracts and prints calldata for the driver to send.
 ///
-/// Every account is a real Kernel account with a root validator, of one of five kinds. Four
+/// Every account is a real Kernel account with a root validator, of one of six kinds. Four
 /// are leanSPHINCS: 0 verifies with `LeanSphincsVerifierEVM`, 1 with the Stylus direct
 /// verifier, 2 with the Stylus direct verifier and an aggregator, 3 with
 /// `LeanSphincsVerifierUnrolled`. Kind 4 is `ECDSAValidator` with one owner, for comparison.
+/// Kind 5 is `SizeOnlyValidator`, whose operations carry the bytes given as their signature.
 /// Account `i` of a group is
 /// `factory.getAddress` of key `i` and salt `salt + i`.
 contract LeanSphincsBench is Script {
     address payable internal constant BENEFICIARY = payable(address(0xFEE));
     uint256 internal constant ECDSA = 4;
     uint256 internal constant ECDSA_OWNER_KEY = 0xEC;
+    uint256 internal constant SIZE_ONLY = 5;
 
     struct Deployment {
         IEntryPoint entryPoint;
@@ -84,7 +107,7 @@ contract LeanSphincsBench is Script {
         GasProbe probe;
         address evmVerifier;
         LeanSphincsAggregator aggregator;
-        address[5] validators;
+        address[6] validators;
         address unrolledVerifier;
     }
 
@@ -103,6 +126,7 @@ contract LeanSphincsBench is Script {
         d.unrolledVerifier = address(new LeanSphincsVerifierUnrolled());
         d.validators[3] = address(new LeanSphincsValidator(ILeanSphincsVerifier(d.unrolledVerifier), address(0)));
         d.validators[ECDSA] = address(new ECDSAValidator());
+        d.validators[SIZE_ONLY] = address(new SizeOnlyValidator());
         if (stylusDirect != address(0)) {
             d.validators[1] = address(new LeanSphincsValidator(ILeanSphincsVerifier(stylusDirect), address(0)));
             d.aggregator = new LeanSphincsAggregator(
@@ -203,6 +227,8 @@ contract LeanSphincsBench is Script {
             if (kind == ECDSA) {
                 (uint8 v, bytes32 r, bytes32 s) = vm.sign(ECDSA_OWNER_KEY, d.entryPoint.getUserOpHash(ops[i]));
                 ops[i].signature = abi.encodePacked(r, s, v);
+            } else if (kind == SIZE_ONLY) {
+                ops[i].signature = signatures[i];
             } else {
                 ops[i].signature = KernelOps.direct(keys[i], signatures[i]);
             }

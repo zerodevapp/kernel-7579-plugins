@@ -211,6 +211,40 @@ Either is a separate decision with its own consequences:
 - **Aggregation.** The pinned leanVM guest verifies only the pinned profile. A second profile is direct-only.
 - **Compatibility.** The envelope's first three bytes name the profile. A second profile would take a new value, and the existing one, its keys and its signatures would keep working.
 
+### The announced 144-bit profile
+
+On the 7 December 2026 All Core Devs call the leanSPHINCS authors announced a new profile: a signature of "about 5.7 kilobytes" at 144 bits of security, and "about 400,000 gas" to verify in Solidity. Its parameters are not published: leanVM `main` still holds the 7,740-byte profile pinned here. So no verifier for it exists in this repository, and what follows measures only what the size decides.
+
+An operation was sent through a root validator that accepts any signature unread (`SizeOnlyValidator` in the benchmark script), with a signature field of incompressible bytes: 7,776 bytes, today's envelope, and 5,736, a 5,700-byte signature in the same 36-byte envelope.
+
+| One operation, no verification | 7,776 bytes (today) | 5,736 bytes | Saved |
+|---|---:|---:|---:|
+| Gas on Nitro, active account | 224,169 | 189,221 | 34,948 |
+| Gas on Nitro, fresh account | 258,357 | 223,409 | 34,948 |
+| EIP-7623 floor under Ethereum's rules | 341,590 | 260,500 | 81,090 |
+| `validateUserOp` gas | 31,192 | 28,674 | 2,518 |
+| Transaction calldata bytes | 8,548 | 6,532 | 2,016 |
+| Packed operation bytes (canonical limit 8,192) | 8,416 | 6,400 | 2,016 |
+
+The method checks out against the real verifier: `LeanSphincsValidator` uses 5,628 gas more than the stub validator, and with the 80,338 of `LeanSphincsVerifierUnrolled` the 7,776-byte row predicts 310,135 for an active account. The measured figure is 310,117.
+
+What follows from the size alone:
+
+- **The canonical mempool limit is met.** 6,400 packed bytes leave 1,792. By the table above, a 5,700-byte signature fits one Kernel call, a permission call, and an eight-call batch with 56 bytes to spare. A public key longer than 32 bytes takes from that margin.
+- **An operation costs 194,849 gas plus the call to `verify`** on Nitro for an active account (189,221 and the validator's 5,628), and the larger of that and the 260,500 floor under Ethereum's rules.
+
+| Gas of one call to `verify` | Operation on Nitro, active account | Operation under Ethereum's rules | Against today's unrolled verifier (310,117 and 341,440) |
+|---:|---:|---:|---|
+| 65,651 or less | 260,500 or less | 260,500 (the floor) | cheaper on both |
+| 80,338 (today's unrolled verifier) | 275,187 | 275,187 | cheaper on both |
+| 115,268 | 310,117 | 310,117 | equal on Nitro |
+| 146,591 | 341,440 | 341,440 | equal under Ethereum's rules |
+| 400,000 (the announced figure) | 594,849 | 594,849 | 1.9 and 1.7 times as much |
+
+So the smaller signature pays for itself only if its verifier stays under about 115,000 gas on a chain without a calldata floor, and 147,000 with one. At the announced 400,000 an operation would cost more than today's, while fitting the public mempool. Whether that figure is a first implementation or what the parameters require is not known here; this repository's verifier for the current profile went from 147,499 to 75,785 gas by unrolling. Nitro's parent-chain data price is zero on the local chain, so the 2,016 bytes save more on a real rollup than these figures show.
+
+When the specification is published, the work is: the reference model, both Solidity verifiers and their checks, the Verity verifier, the Stylus verifiers, the fixtures, a new profile value in the envelope, and wider key storage if the public key exceeds 32 bytes.
+
 ## 4. Reproduce
 
 Pinned: Kernel `c960b42d`, EntryPoint 0.9 at `0x43370900c8de573dB349BEd8DD53b4Ebd3Cce709`, leanVM `de5d74a5`, project-sphincs `f72f7d6e` (copied to `stylus/`), Alto `2fef849b`. Foundry and Anvil 1.9.0, solc 0.8.30, Python 3 with `brotli`.
@@ -383,6 +417,22 @@ python3 test/formal/report_lean_sphincs_costs.py
 | Stylus direct verifier | 364,047 | 388,473 | 48,559 | 8,416 | 10,176 |
 | Solidity, unrolled (`LeanSphincsVerifierUnrolled`) | 344,136 | 368,354 | 46,044 | 8,416 | 10,176 |
 | ECDSA (`ECDSAValidator`), for comparison | 132,572 | 156,406 | 19,550 | 736 | 2,496 |
+
+#### One operation by signature size, no verification, Ethereum rules (Anvil v1.9.0, osaka)
+
+| Signature field bytes | `validateUserOp` gas | Operation gas, fresh account | Operation gas, active account | Transaction calldata bytes | Packed operation bytes | EIP-7623 floor |
+|---|---:|---:|---:|---:|---:|---:|
+| 7,776 | 31,192 | 341,560 | 341,590 | 8,548 | 8,416 | 341,590 |
+| 5,736 | 28,674 | 260,470 | 260,500 | 6,532 | 6,400 | 260,500 |
+
+Both operations cost exactly their floor: without verification, execution is below it.
+
+#### One operation by signature size, no verification, Nitro (v3.12.2)
+
+| Signature field bytes | `validateUserOp` gas | Operation gas, fresh account | Operation gas, active account | Transaction calldata bytes | Packed operation bytes |
+|---|---:|---:|---:|---:|---:|
+| 7,776 | 31,192 | 258,357 | 224,169 | 8,548 | 8,416 |
+| 5,736 | 28,674 | 223,409 | 189,221 | 6,532 | 6,400 |
 
 #### Limits met
 

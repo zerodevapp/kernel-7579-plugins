@@ -17,6 +17,9 @@ Parts, chosen with --parts (default: all the target supports):
     aggregate  The same from an identically prepared second set of accounts, through
                `handleAggregatedOps` with one proof staged in contract code.
     batch      One account, eight calls, one signature.
+    projection One operation whose signature is --signature-bytes of incompressible bytes,
+               through a validator that accepts it unread: what a signature of that size
+               costs before any verification.
     sweep      The prover's four rate settings: proof and envelope size, proving time, and
                the gas the aggregate verifier uses.
     inline     The aggregate proof passed in the transaction itself.
@@ -60,6 +63,7 @@ ANVIL_PORT, ANVIL_FORK = 18555, "osaka"
 DIRECT_PER_TX = 10
 ACCOUNTS_PER_PROVISION = 16
 ECDSA = 4  # the account kind with `ECDSAValidator`, for comparison
+SIZE_ONLY = 5  # the account kind whose validator accepts any bytes as the signature
 CHUNK_BYTES = 24_575
 
 
@@ -172,6 +176,9 @@ class Bench:
         """One signature per account, over the 32-byte digests in account order."""
         if kind == ECDSA:  # the script signs these itself
             return [{"signature": "0x"}] * count
+        if kind == SIZE_ONLY:  # bytes as dense as hash values
+            return [{"signature": "0x" + hashlib.shake_256(b"size-only-%d" % i).hexdigest(self.signature_bytes)}
+                    for i in range(count)]
         def one(i):
             digest = "0x" + digests[2 + 64 * i:66 + 64 * i]
             return {"publicKey": self.keys[i], "digest": digest,
@@ -387,7 +394,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("target", choices=("anvil", "nitro"))
     parser.add_argument("--sizes", type=int, nargs="+", default=[1, 8, 16, 32, 64, 128, 256])
-    parser.add_argument("--parts", nargs="+", default=["verifier", "validation", "direct", "aggregate", "batch", "sweep", "inline"])
+    parser.add_argument("--parts", nargs="+", default=["verifier", "validation", "direct", "aggregate", "batch", "projection", "sweep", "inline"])
+    parser.add_argument("--signature-bytes", type=int, nargs="+", default=[7776, 5736],
+                        help="signature field sizes of the projection: today's envelope, and a 5,700-byte signature in it")
     parser.add_argument("--kinds", nargs="+", default=["solidity", "solidityUnrolled", "stylus", "stylusWithAggregator", "ecdsa"],
                         help="which direct verifiers to measure")
     parser.add_argument("--merge", action="store_true", help="add the chosen parts to the existing results file")
@@ -409,7 +418,7 @@ def main():
             except OSError:
                 time.sleep(0.2)
         stylus = ("0x" + "00" * 20, "0x" + "00" * 20)
-        parts = [part for part in args.parts if part in ("verifier", "validation", "direct", "batch")]
+        parts = [part for part in args.parts if part in ("verifier", "validation", "direct", "batch", "projection")]
         kinds = {"solidity": 0, "solidityUnrolled": 3, "ecdsa": ECDSA}
     else:
         chain = Chain("nitro", os.environ.get("NITRO_RPC_URL", "http://127.0.0.1:18549"))
@@ -458,6 +467,16 @@ def main():
                 results["batch"][name] = {
                     "eightCallsOneOperation": bench.direct(kind, 1, bench.group(kind, 1), calls=8),
                     "oneCallOneOperation": bench.direct(kind, 1, bench.group(kind, 1), calls=1),
+                }
+                save()
+        if "projection" in parts:
+            results.setdefault("projection", {})
+            for size in args.signature_bytes:
+                bench.signature_bytes = size
+                salt = bench.group(SIZE_ONLY, 1)
+                results["projection"][str(size)] = {
+                    "validation": bench.validation(SIZE_ONLY),
+                    "fresh": bench.direct(SIZE_ONLY, 1, salt), "active": bench.direct(SIZE_ONLY, 1, salt),
                 }
                 save()
         if "direct" in parts or "aggregate" in parts:

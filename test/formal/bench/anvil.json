@@ -1303,5 +1303,113 @@
   "ecdsa": {
    "validateUserOpGas": 28370
   }
+ },
+ "projection": {
+  "7776": {
+   "validation": {
+    "validateUserOpGas": 31192
+   },
+   "fresh": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 8416,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 341560,
+     "calldataBytes": 8548,
+     "calldataGas": 128224,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0xbac31ee74758c70777ff9ba05ec99e087f990b1f5eaeef79dbfb563972c199f3",
+      "blockNumber": 15,
+      "gasUsed": 341560,
+      "calldataBytes": 8548,
+      "calldataZeroBytes": 712,
+      "seconds": 0.12,
+      "calldataGas": 128224,
+      "floorGas": 341560
+     }
+    ]
+   },
+   "active": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 8416,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 341590,
+     "calldataBytes": 8548,
+     "calldataGas": 128236,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0x634fe368d13399ab64218d9af141212f96698f65cd5dcfe2aa7f00ca1ecd45a5",
+      "blockNumber": 16,
+      "gasUsed": 341590,
+      "calldataBytes": 8548,
+      "calldataZeroBytes": 711,
+      "seconds": 0.11,
+      "calldataGas": 128236,
+      "floorGas": 341590
+     }
+    ]
+   }
+  },
+  "5736": {
+   "validation": {
+    "validateUserOpGas": 28674
+   },
+   "fresh": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 6400,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 260470,
+     "calldataBytes": 6532,
+     "calldataGas": 95788,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0xa75c862be56aa58c3d556f36461076cec716557d2b5d8c67cd020ce6dcd0eb30",
+      "blockNumber": 19,
+      "gasUsed": 260470,
+      "calldataBytes": 6532,
+      "calldataZeroBytes": 727,
+      "seconds": 0.1,
+      "calldataGas": 95788,
+      "floorGas": 260470
+     }
+    ]
+   },
+   "active": {
+    "operations": 1,
+    "calls": 1,
+    "packedOperationBytes": 6400,
+    "signingSeconds": 0.0,
+    "total": {
+     "gasUsed": 260500,
+     "calldataBytes": 6532,
+     "calldataGas": 95800,
+     "transactions": 1
+    },
+    "receipts": [
+     {
+      "transactionHash": "0xa83990fd61ad652440a0ae09d3fda08f451a0d3b037a588627babd0ad1ab1709",
+      "blockNumber": 20,
+      "gasUsed": 260500,
+      "calldataBytes": 6532,
+      "calldataZeroBytes": 726,
+      "seconds": 0.1,
+      "calldataGas": 95800,
+      "floorGas": 260500
+     }
+    ]
+   }
+  }
  }
 }
