@@ -5,10 +5,8 @@ the same reference, for LeanSphincsVerifierUnrolled: for every public key, diges
 7,740-byte signature, and each of the four codeword outcomes, every Keccak input and the
 returned word agree.
 
-It covers the inline assembly as solc's AST of the Solidity source gives it. The compiled
-bytecode is not checked here: lean_sphincs_bytecode.py is written for the other verifier's
-shape. test/LeanSphincsVerifierUnrolled.t.sol runs the two verifiers' bytecode against each
-other.
+It covers the inline assembly as solc's AST of the Solidity source gives it.
+lean_sphincs_unrolled_bytecode.py makes the same comparison for the compiled bytecode.
 """
 
 import argparse
@@ -24,6 +22,40 @@ from lean_sphincs_yul import WORD, Scratch, SymbolicBytes, VerifierYul, bounded_
 
 # The two hash windows end at 0xb0 + 64 * 16; a word written at the last value runs 16 past.
 MEMORY_BYTES = 0xB0 + 64 * 16 + 16
+
+
+def places(address):
+    """Where a write lands: one fixed offset, or one of two with the condition for the first."""
+    address = z3.simplify(address)
+    if z3.is_bv_value(address):
+        return [address.as_long()], None
+    solver, found = z3.Solver(), []
+    for _ in range(2):
+        if solver.check() != z3.sat:
+            break
+        found.append(solver.model().eval(address, model_completion=True).as_long())
+        solver.add(address != found[-1])
+    if len(found) != 2 or solver.check() != z3.unsat:
+        raise ValueError(f"A memory address has other than one or two values: {address}")
+    return found, address == found[0]
+
+
+def write(memory, address, data):
+    """Write a bit vector of whole bytes at an address with at most two values."""
+    offsets, first = places(address)
+    size = data.size() // 8
+    forks = []
+    for offset in offsets:
+        fork = memory.fork() if first is not None else memory
+        if offset < 0 or offset + size > fork.limit:
+            raise ValueError(f"Write exceeds verifier memory: {offset}, {size}")
+        for i in range(size):
+            high = data.size() - 1 - 8 * i
+            fork.bytes[offset + i] = z3.simplify(z3.Extract(high, high - 7, data))
+            fork.touched.add(offset + i)
+        forks.append(fork)
+    if first is not None:
+        memory.merge(lambda options: z3.simplify(z3.If(first, options[0], options[1])), forks)
 
 
 class Returned(Exception):
@@ -45,45 +77,13 @@ class UnrolledYul(VerifierYul):
             return self.result
         raise ValueError("The assembly did not return")
 
-    def places(self, address):
-        """Where a write lands: one fixed offset, or one of two with the condition for the first."""
-        address = z3.simplify(address)
-        if z3.is_bv_value(address):
-            return [address.as_long()], None
-        solver, found = z3.Solver(), []
-        for _ in range(2):
-            if solver.check() != z3.sat:
-                break
-            found.append(solver.model().eval(address, model_completion=True).as_long())
-            solver.add(address != found[-1])
-        if len(found) != 2 or solver.check() != z3.unsat:
-            raise ValueError(f"A memory address has other than one or two values: {address}")
-        return found, address == found[0]
-
-    def write(self, address, data):
-        """Write a bit vector of whole bytes at an address with at most two values."""
-        offsets, first = self.places(address)
-        size = data.size() // 8
-        forks = []
-        for offset in offsets:
-            fork = self.memory.fork() if first is not None else self.memory
-            if offset < 0 or offset + size > fork.limit:
-                raise ValueError(f"Write exceeds verifier memory: {offset}, {size}")
-            for i in range(size):
-                high = data.size() - 1 - 8 * i
-                fork.bytes[offset + i] = z3.simplify(z3.Extract(high, high - 7, data))
-                fork.touched.add(offset + i)
-            forks.append(fork)
-        if first is not None:
-            self.memory.merge(lambda options: z3.simplify(z3.If(first, options[0], options[1])), forks)
-
     def call(self, name, args):
         match name, args:
             case "mstore", (address, word):
-                self.write(address, word)
+                write(self.memory, address, word)
                 return ()
             case "calldatacopy", (target, source, size):
-                self.write(target, self.calldata.read(bounded_offset(source, self.calldata_base), size.as_long()))
+                write(self.memory, target, self.calldata.read(bounded_offset(source, self.calldata_base), size.as_long()))
                 return ()
             case "calldataload", (address,):
                 return self.calldata.read(bounded_offset(address, self.calldata_base), 32)

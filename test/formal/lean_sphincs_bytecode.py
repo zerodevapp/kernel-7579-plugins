@@ -71,7 +71,7 @@ class Calldata:
             z3.ULE(length, max_u64), z3.UGE(self.size, self.start + length),
         )
 
-    def load_word(self, address):
+    def load(self, address, size=32):
         if z3.is_bv_value(address):
             return self.headers[concrete(address, "calldata address")]
         offset = bounded_offset(address, self.start)
@@ -79,7 +79,7 @@ class Calldata:
             return self.length
         # Treat bytes outside the signature as arbitrary. Zero filling past
         # CALLDATASIZE is one choice, so this also covers a truncated load.
-        return self.signature.read(offset, 32)
+        return self.signature.read(offset, size)
 
 
 class ZeroBytes:
@@ -111,6 +111,8 @@ class State:
 
 
 class VerifierBytecode:
+    chain_entry = CHAIN_ENTRY
+
     def __init__(self, code, calldata, transcript, digit_sum, assumptions):
         self.code = decode(code)
         self.calldata = calldata
@@ -153,18 +155,28 @@ class VerifierBytecode:
                 if taken:
                     state.pc = self.jump_destination(destination)
             elif pc == CODEWORD_BRANCH:
-                # Relate the actual packed arithmetic to the separately proved
-                # reduction before choosing this case's reference branch.
-                kind, _, hash_result = self.transcript.events[self.transcript.cursor - 1]
-                if kind != "hash":
-                    raise ValueError("The codeword branch has no preceding hash")
-                digits = high128(hash_result)
-                _, packed_sum = digit_sum_expressions(self.digit_sum, digits)
-                prove("bytecode codeword branch", condition == (packed_sum != 128))
-                if self.transcript.branch_yul(sum_digits(radix4(digits)) != 128):
-                    state.pc = self.jump_destination(destination)
+                self.codeword(state, destination, condition)
             else:
                 raise ValueError(f"Unhandled symbolic JUMPI at {pc:#x}")
+
+    def codeword(self, state, destination, condition):
+        """Jump when the codeword is rejected. Returns the digits of its hash."""
+        # Relate the actual packed arithmetic to the separately proved
+        # reduction before choosing this case's reference branch.
+        kind, _, hash_result = self.transcript.events[self.transcript.cursor - 1]
+        if kind != "hash":
+            raise ValueError("The codeword branch has no preceding hash")
+        digits = high128(hash_result)
+        _, packed_sum = digit_sum_expressions(self.digit_sum, digits)
+        prove("bytecode codeword branch", condition == (packed_sum != 128))
+        if self.transcript.branch_yul(sum_digits(radix4(digits)) != 128):
+            state.pc = self.jump_destination(destination)
+        return radix4(digits)
+
+    def store(self, memory, address, data):
+        if data.size() != 256:
+            raise ValueError(f"Unsupported store of {data.size()} bits")
+        memory.write_word(concrete(address, "store address"), data)
 
     def run(self, state, stop=None):
         while state.pc != stop:
@@ -175,7 +187,7 @@ class VerifierBytecode:
                 raise ValueError("EVM stack overflow")
             pc = state.pc
             stack = state.stack
-            if pc == CHAIN_ENTRY and not z3.is_bv_value(stack[-2]):
+            if pc == self.chain_entry and not z3.is_bv_value(stack[-2]):
                 self.split_chain(state)
                 continue
             op, immediate, state.pc = self.code[pc]
@@ -198,7 +210,10 @@ class VerifierBytecode:
             elif op == 0x34:  # CALLVALUE, the nonpayable ABI call carries zero value
                 stack.append(word(0))
             elif op == 0x35:  # CALLDATALOAD
-                stack.append(self.calldata.load_word(stack.pop()))
+                stack.append(self.calldata.load(stack.pop()))
+            elif op == 0x37:  # CALLDATACOPY
+                target, source, size = stack.pop(), stack.pop(), concrete(stack.pop(), "copy size")
+                self.store(state.memory, target, self.calldata.load(source, size))
             elif op == 0x36:  # CALLDATASIZE
                 stack.append(self.calldata.size)
             elif op == 0x50:  # POP
@@ -206,7 +221,7 @@ class VerifierBytecode:
             elif op == 0x51:  # MLOAD
                 stack.append(state.memory.read(concrete(stack.pop(), "load address"), 32))
             elif op == 0x52:  # MSTORE
-                state.memory.write_word(concrete(stack.pop(), "store address"), stack.pop())
+                self.store(state.memory, stack.pop(), stack.pop())
             elif op == 0x56:  # JUMP
                 state.pc = self.jump_destination(stack.pop())
             elif op == 0x57:  # JUMPI
@@ -224,7 +239,7 @@ class VerifierBytecode:
                 raise ValueError(f"Unsupported or exceptional opcode {op:#x} at {pc:#x}")
 
 
-def prove_runtime_case(code, digit_sum, reject_layer=None, wrong_length=False):
+def prove_runtime_case(code, digit_sum, reject_layer=None, wrong_length=False, machine=VerifierBytecode):
     public_key, message = z3.BitVecs("public_key message", 256)
     signature = SymbolicBytes("signature_bytes")
     length = z3.BitVec("wrong_signature_length", 256) if wrong_length else word(SIGNATURE_BYTES)
@@ -238,7 +253,7 @@ def prove_runtime_case(code, digit_sum, reject_layer=None, wrong_length=False):
             public_key, message, signature.read, transcript.hash_reference, transcript.branch_reference,
         )
         assumptions = ()
-    machine = VerifierBytecode(code, calldata, transcript, digit_sum, assumptions)
+    machine = machine(code, calldata, transcript, digit_sum, assumptions)
     if not reachable(z3.BoolVal(True), machine.assumptions):
         raise ValueError("The ABI proof assumptions admit no calls")
     actual = machine.run(State())

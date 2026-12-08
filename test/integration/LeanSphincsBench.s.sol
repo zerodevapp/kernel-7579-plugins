@@ -13,6 +13,7 @@ import {LeanSphincsVerifierEVM} from "src/utils/LeanSphincsVerifierEVM.sol";
 import {LeanSphincsVerifierUnrolled} from "src/utils/LeanSphincsVerifierUnrolled.sol";
 import {LeanSphincsAggregator} from "src/aggregators/LeanSphincsAggregator.sol";
 import {LeanSphincsValidator} from "src/validators/LeanSphincsValidator.sol";
+import {ECDSAValidator} from "src/validators/ECDSAValidator.sol";
 import {Counter, KernelOps} from "./LeanSphincsKernelAggregate.t.sol";
 
 /// @dev Gas a verifier's `verify` uses when called from a contract: its execution alone,
@@ -27,6 +28,18 @@ contract GasProbe {
         valid = verifier.verify(publicKey, digest, signature);
         gasUsed = before - gasleft();
     }
+
+    /// The validation phase of one operation. An account takes `validateUserOp` only from its
+    /// EntryPoint, so the benchmark runs this code at the EntryPoint's address, in an
+    /// `eth_call` with a state override.
+    function validate(IKernel account, PackedUserOperation calldata op, bytes32 userOpHash)
+        external
+        returns (uint256 gasUsed, uint256 validationData)
+    {
+        uint256 before = gasleft();
+        validationData = account.validateUserOp(op, userOpHash, 0);
+        gasUsed = before - gasleft();
+    }
 }
 
 /// @dev Creates and funds many Kernel accounts in one transaction.
@@ -36,12 +49,14 @@ contract Provisioner {
         IEntryPoint entryPoint,
         address validator,
         bytes32[] calldata keys,
-        uint256 salt
+        uint256 salt,
+        bytes calldata shared
     ) external payable {
         uint256 deposit = msg.value / keys.length;
         Install[] memory packages = new Install[](1);
         for (uint256 i; i < keys.length; ++i) {
-            packages[0] = Install(1, validator, abi.encodePacked(keys[i]), "");
+            // `shared`, when given, is every account's install data in place of its key.
+            packages[0] = Install(1, validator, shared.length == 0 ? bytes(abi.encodePacked(keys[i])) : shared, "");
             entryPoint.depositTo{value: deposit}(address(factory.deploy(packages, salt + i)));
         }
     }
@@ -50,13 +65,16 @@ contract Provisioner {
 /// @dev Contracts and calldata for `test/formal/bench_lean_sphincs.py`. Forge cannot run a
 /// Stylus program, so this only creates contracts and prints calldata for the driver to send.
 ///
-/// Every account is a real Kernel account with a leanSPHINCS root validator, of one of four
-/// kinds: 0 verifies with `LeanSphincsVerifierEVM`, 1 with the Stylus direct verifier, 2 with
-/// the Stylus direct verifier and an aggregator, 3 with `LeanSphincsVerifierUnrolled`.
+/// Every account is a real Kernel account with a root validator, of one of five kinds. Four
+/// are leanSPHINCS: 0 verifies with `LeanSphincsVerifierEVM`, 1 with the Stylus direct
+/// verifier, 2 with the Stylus direct verifier and an aggregator, 3 with
+/// `LeanSphincsVerifierUnrolled`. Kind 4 is `ECDSAValidator` with one owner, for comparison.
 /// Account `i` of a group is
 /// `factory.getAddress` of key `i` and salt `salt + i`.
 contract LeanSphincsBench is Script {
     address payable internal constant BENEFICIARY = payable(address(0xFEE));
+    uint256 internal constant ECDSA = 4;
+    uint256 internal constant ECDSA_OWNER_KEY = 0xEC;
 
     struct Deployment {
         IEntryPoint entryPoint;
@@ -66,7 +84,7 @@ contract LeanSphincsBench is Script {
         GasProbe probe;
         address evmVerifier;
         LeanSphincsAggregator aggregator;
-        address[4] validators;
+        address[5] validators;
         address unrolledVerifier;
     }
 
@@ -84,6 +102,7 @@ contract LeanSphincsBench is Script {
         d.validators[0] = address(new LeanSphincsValidator(ILeanSphincsVerifier(d.evmVerifier), address(0)));
         d.unrolledVerifier = address(new LeanSphincsVerifierUnrolled());
         d.validators[3] = address(new LeanSphincsValidator(ILeanSphincsVerifier(d.unrolledVerifier), address(0)));
+        d.validators[ECDSA] = address(new ECDSAValidator());
         if (stylusDirect != address(0)) {
             d.validators[1] = address(new LeanSphincsValidator(ILeanSphincsVerifier(stylusDirect), address(0)));
             d.aggregator = new LeanSphincsAggregator(
@@ -106,13 +125,17 @@ contract LeanSphincsBench is Script {
         Deployment memory d = abi.decode(deployment, (Deployment));
         vm.broadcast();
         d.provisioner.provision{value: 0.05 ether * keys.length}(
-            d.factory, d.entryPoint, d.validators[kind], keys, salt
+            d.factory, d.entryPoint, d.validators[kind], keys, salt, kind == ECDSA ? _install(kind, 0) : bytes("")
         );
+    }
+
+    function _install(uint256 kind, bytes32 key) private pure returns (bytes memory) {
+        return kind == ECDSA ? abi.encodePacked(vm.addr(ECDSA_OWNER_KEY)) : abi.encodePacked(key);
     }
 
     function _account(Deployment memory d, uint256 kind, bytes32 key, uint256 salt) private view returns (IKernel) {
         Install[] memory packages = new Install[](1);
-        packages[0] = Install(1, d.validators[kind], abi.encodePacked(key), "");
+        packages[0] = Install(1, d.validators[kind], _install(kind, key), "");
         return IKernel(d.factory.getAddress(packages, salt));
     }
 
@@ -154,10 +177,13 @@ contract LeanSphincsBench is Script {
     }
 
     /// The digests a direct signature of each account's next operation is over, in order.
-    function directDigests(bytes calldata deployment, uint256 kind, bytes32[] calldata keys, uint256 salt, uint256 calls)
-        external
-        view
-    {
+    function directDigests(
+        bytes calldata deployment,
+        uint256 kind,
+        bytes32[] calldata keys,
+        uint256 salt,
+        uint256 calls
+    ) external view {
         Deployment memory d = abi.decode(deployment, (Deployment));
         console.log("digests", vm.toString(_digests(d, _operations(d, kind, keys, salt, calls, true))));
     }
@@ -174,10 +200,21 @@ contract LeanSphincsBench is Script {
         Deployment memory d = abi.decode(deployment, (Deployment));
         PackedUserOperation[] memory ops = _operations(d, kind, keys, salt, calls, true);
         for (uint256 i; i < ops.length; ++i) {
-            ops[i].signature = KernelOps.direct(keys[i], signatures[i]);
+            if (kind == ECDSA) {
+                (uint8 v, bytes32 r, bytes32 s) = vm.sign(ECDSA_OWNER_KEY, d.entryPoint.getUserOpHash(ops[i]));
+                ops[i].signature = abi.encodePacked(r, s, v);
+            } else {
+                ops[i].signature = KernelOps.direct(keys[i], signatures[i]);
+            }
         }
         console.log("handleOps", vm.toString(abi.encodeCall(IEntryPoint.handleOps, (ops, BENEFICIARY))));
         console.log("packedBytes", vm.toString(abi.encodePacked(uint32(abi.encode(ops[0]).length - 32))));
+        console.log(
+            "validation",
+            vm.toString(
+                abi.encodeCall(GasProbe.validate, (IKernel(ops[0].sender), ops[0], d.entryPoint.getUserOpHash(ops[0])))
+            )
+        );
     }
 
     /// The claims of the accounts' next compact operations, their digests in account order, and

@@ -2,12 +2,17 @@
 
     interpreter   Run the EVM interpreter of lean_sphincs_bytecode.py as a plain EVM, with
                   concrete calldata and real Keccak, on the native vectors and on damaged
-                  copies of them. It must answer as the native verifier and the reference do.
+                  copies of them, for both verifiers' runtimes. It must answer as the native
+                  verifier and the reference do.
     source        Mutants of LeanSphincsVerifierEVM.sol, compiled as the contract is.
                   lean_sphincs_equivalence.py and lean_sphincs_bytecode.py must both fail.
     bytecode      Mutants of the compiled runtime: one PUSH immediate changed in place, which
                   keeps every jump destination. lean_sphincs_bytecode.py must fail.
-    unrolled      Mutants of LeanSphincsVerifierUnrolled.sol. lean_sphincs_unrolled_yul.py must fail.
+    unrolled      Mutants of LeanSphincsVerifierUnrolled.sol. lean_sphincs_unrolled_yul.py and
+                  lean_sphincs_unrolled_bytecode.py must both fail.
+    unrolled-bytecode
+                  Mutants of the unrolled verifier's compiled runtime, made the same way.
+                  lean_sphincs_unrolled_bytecode.py must fail. Not run by default: pass it.
     verity        Mutants of the Yul generated from the Verity verifier.
                   lean_sphincs_verity_yul.py must fail.
 
@@ -50,6 +55,7 @@ SOURCE_MUTANTS = [
     ("codeword check dropped", "if iszero(eq(digitSum(digits), 128)) { leave }", ""),
 ]
 
+UNROLLED_ARTIFACT = ROOT / "out/LeanSphincsVerifierUnrolled.sol/LeanSphincsVerifierUnrolled.json"
 UNROLLED_SOURCE = "src/utils/LeanSphincsVerifierUnrolled.sol"
 UNROLLED_MUTANTS = [
     ("encoding address type", "mstore(0x10, or(key, shl(96, 7)))", "mstore(0x10, or(key, shl(96, 6)))"),
@@ -88,6 +94,12 @@ EQUIVALENT_PUSHES = {
     0x005E: "the revert target of an ABI check. Only a malformed call jumps there, which the proof "
             "assumes away, and that call fails either way: by revert, or by an invalid jump.",
     0x0516: "not code: bytes of the compiler's metadata after the last instruction.",
+}
+
+
+UNROLLED_EQUIVALENT_PUSHES = {
+    0x0000: "the first value of Solidity's free-memory pointer. The runtime reads it once, to place the "
+            "32-byte answer to a wrong length, and where the answer is placed does not change what is returned.",
 }
 
 
@@ -130,8 +142,8 @@ def source(path=SOURCE, mutants=None, scripts=("lean_sphincs_equivalence.py", "l
     return failed
 
 
-def bytecode(every):
-    artifact = json.loads(ARTIFACT.read_text())
+def bytecode(every, artifact=ARTIFACT, script="lean_sphincs_bytecode.py", equivalent=EQUIVALENT_PUSHES):
+    artifact = json.loads(artifact.read_text())
     code = bytearray.fromhex(artifact["deployedBytecode"]["object"].removeprefix("0x"))
     pushes, pc = [], 0
     while pc < len(code):
@@ -149,10 +161,10 @@ def bytecode(every):
             artifact["deployedBytecode"]["object"] = "0x" + mutated.hex()
             path.write_text(json.dumps(artifact))
             name = f"PUSH{width} at {pc:#06x}, {bytes(code[pc + 1:pc + 1 + width]).hex()} with its low bit flipped"
-            if pc in EQUIVALENT_PUSHES:
-                print(f"equivalent bytecode: {name}: {EQUIVALENT_PUSHES[pc]}")
+            if pc in equivalent:
+                print(f"equivalent bytecode: {name}: {equivalent[pc]}")
                 continue
-            failed |= report("bytecode", name, {"lean_sphincs_bytecode.py": check("lean_sphincs_bytecode.py", path)})
+            failed |= report("bytecode", name, {script: check(script, path)})
     return failed
 
 
@@ -175,6 +187,7 @@ def interpreter():
     from eth_hash.auto import keccak
 
     from lean_sphincs_bytecode import State, VerifierBytecode
+    from lean_sphincs_unrolled_bytecode import UnrolledBytecode
     from lean_sphincs_equivalence import KAT, KAT_MESSAGE, SIGNATURE_BYTES, VECTORS
     from lean_sphincs_reference import bits, reference_verify
 
@@ -194,16 +207,18 @@ def interpreter():
                          + len(signature).to_bytes(32, "big") + signature + bytes(padding))
             self.size = bits(len(self.data), 256)
 
-        def load_word(self, address):
+        def load(self, address, size=32):
             at = z3.simplify(address).as_long()
-            return be(self.data[at:at + 32].ljust(32, b"\0"))
+            return be(self.data[at:at + size].ljust(size, b"\0"))
 
         hash_yul = staticmethod(hash_concrete)
 
     def machine(key, message, signature):
         calldata = Concrete(key, message, signature)
-        word = VerifierBytecode(code, calldata, calldata, None, ()).run(State())
-        return z3.simplify(word).as_long()
+        words = {z3.simplify(run(code, calldata, calldata, None, ()).run(State())).as_long() for run, code in runtimes}
+        if len(words) != 1:
+            raise SystemExit("The two verifiers' runtimes disagree")
+        return words.pop()
 
     def reference(key, message, signature):
         if len(signature) != SIGNATURE_BYTES:
@@ -214,7 +229,10 @@ def interpreter():
         )
         return int(z3.is_true(z3.simplify(outcome)))
 
-    code = bytes.fromhex(json.loads(ARTIFACT.read_text())["deployedBytecode"]["object"].removeprefix("0x"))
+    runtimes = [
+        (run, bytes.fromhex(json.loads(artifact.read_text())["deployedBytecode"]["object"].removeprefix("0x")))
+        for run, artifact in ((VerifierBytecode, ARTIFACT), (UnrolledBytecode, UNROLLED_ARTIFACT))
+    ]
     key, signature = (bytes.fromhex(line) for line in (ROOT / KAT).read_text().splitlines())
     cases = [(key, KAT_MESSAGE, signature, 1)]
     vectors, cursor = (ROOT / VECTORS).read_bytes(), 0
@@ -254,7 +272,11 @@ def main():
     failed = False
     for suite in args.suites:
         failed |= {"interpreter": interpreter, "source": source, "verity": verity,
-                   "unrolled": lambda: source(UNROLLED_SOURCE, UNROLLED_MUTANTS, ("lean_sphincs_unrolled_yul.py",), "unrolled"),
+                   "unrolled": lambda: source(
+                       UNROLLED_SOURCE, UNROLLED_MUTANTS,
+                       ("lean_sphincs_unrolled_yul.py", "lean_sphincs_unrolled_bytecode.py"), "unrolled"),
+                   "unrolled-bytecode": lambda: bytecode(
+                       args.every, UNROLLED_ARTIFACT, "lean_sphincs_unrolled_bytecode.py", UNROLLED_EQUIVALENT_PUSHES),
                    "bytecode": lambda: bytecode(args.every)}[suite]()
     if failed:
         raise SystemExit("A mutant survived")

@@ -9,6 +9,7 @@ NAMES = {
     "solidityUnrolled": "Solidity, unrolled (`LeanSphincsVerifierUnrolled`)",
     "stylus": "Stylus direct verifier",
     "stylusWithAggregator": "Stylus direct verifier",
+    "ecdsa": "ECDSA (`ECDSAValidator`), for comparison",
 }
 
 
@@ -26,6 +27,15 @@ def verifier(results, target):
         ["Verifier", "Execution gas", "As a transaction (`eth_estimateGas`)", "Calldata bytes"],
         [[NAMES[name], v["executionGas"], v["transactionEstimateGas"], v["calldataBytes"]] for name, v in results["verifier"].items()],
     )
+
+
+def validation(results, target):
+    print(f"### The validation phase of one operation, {target}\n")
+    rows = []
+    for name, v in results.get("validation", {}).items():
+        verify = results["verifier"].get(name, {}).get("executionGas")
+        rows.append([NAMES[name], v["validateUserOpGas"]] + ([verify, v["validateUserOpGas"] - verify] if verify else ["", ""]))
+    table(["Verifier", "`validateUserOp` gas", "Of which the call to `verify`", "Kernel and the validator"], rows)
 
 
 def direct(results, target):
@@ -137,6 +147,8 @@ def main():
     arbitrum = f"Nitro ({nitro['client'].split('/')[1].split('+')[0]})"
     verifier(anvil, ethereum)
     verifier(nitro, arbitrum)
+    validation(anvil, ethereum)
+    validation(nitro, arbitrum)
     direct(anvil, ethereum)
     direct(nitro, arbitrum)
     aggregate(nitro)

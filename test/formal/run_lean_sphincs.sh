@@ -45,5 +45,6 @@ PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_verity_yul.py | tee
 # The EVM interpreter run as a plain EVM. The mutant suites of this script take about an hour and run on demand.
 PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_proof_engine.py interpreter | tee "$results/proof-engine.log"
 PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_unrolled_yul.py | tee "$results/unrolled-yul.log"
+PYTHONDONTWRITEBYTECODE=1 "$python" test/formal/lean_sphincs_unrolled_bytecode.py | tee "$results/unrolled-bytecode.log"
 # The unrolled verifier is generated: the committed file must be what the generator writes.
 diff <("$python" test/formal/generate_lean_sphincs_unrolled.py) src/utils/LeanSphincsVerifierUnrolled.sol

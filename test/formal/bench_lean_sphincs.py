@@ -1,15 +1,17 @@
 """Measure what authorizing Kernel user operations with leanSPHINCS costs.
 
 Real Kernel accounts with a leanSPHINCS root validator send operations through the real
-EntryPoint, on one of two targets:
+EntryPoint, on one of two targets. Accounts with `ECDSAValidator` do the same, for comparison.
 
-    anvil   A local chain under Ethereum's rules at a pinned hard fork. Solidity verifier only.
+    anvil   A local chain under Ethereum's rules at a pinned hard fork. Solidity verifiers only.
     nitro   A local Nitro development chain (412346) at NITRO_RPC_URL, with the Stylus
             verifiers of stylus/. Solidity direct, Stylus direct, and aggregation.
 
 Parts, chosen with --parts (default: all the target supports):
 
     verifier   One call to `verify`: its execution alone, and as a transaction.
+    validation `account.validateUserOp` for one operation, as the EntryPoint calls it: what
+               the validation phase costs with each verifier.
     direct     n accounts, one operation each, through `handleOps` in as many transactions
                as fit, each operation carrying its signature.
     aggregate  The same from an identically prepared second set of accounts, through
@@ -57,6 +59,7 @@ ANVIL_PORT, ANVIL_FORK = 18555, "osaka"
 # bytes Alto allows a bundle by default and the 95,000 the Arbitrum sequencer allows.
 DIRECT_PER_TX = 10
 ACCOUNTS_PER_PROVISION = 16
+ECDSA = 4  # the account kind with `ECDSAValidator`, for comparison
 CHUNK_BYTES = 24_575
 
 
@@ -165,8 +168,10 @@ class Bench:
     def array(self, items):
         return "[" + ",".join(items) + "]"
 
-    def sign(self, digests, count):
+    def sign(self, digests, count, kind=0):
         """One signature per account, over the 32-byte digests in account order."""
+        if kind == ECDSA:  # the script signs these itself
+            return [{"signature": "0x"}] * count
         def one(i):
             digest = "0x" + digests[2 + 64 * i:66 + 64 * i]
             return {"publicKey": self.keys[i], "digest": digest,
@@ -218,7 +223,7 @@ class Bench:
             str(salt), str(calls),
         )["digests"]
         started = time.time()
-        signatures = self.sign(digests, count)
+        signatures = self.sign(digests, count, kind)
         signing = time.time() - started
         transactions, packed = [], None
         for start in range(0, count, DIRECT_PER_TX):
@@ -232,6 +237,28 @@ class Bench:
             transactions.append(self.chain.send(self.addresses["entryPoint"], logged["handleOps"]))
         return {"operations": count, "calls": calls, "packedOperationBytes": packed,
                 "signingSeconds": round(signing, 2), "total": total(transactions), "receipts": transactions}
+
+    def validation(self, kind):
+        """Gas of `validateUserOp` for a fresh account's first operation, and its answer."""
+        salt, keys = self.group(kind, 1), self.array(self.keys[:1])
+        arguments = (self.deployment, str(kind), keys, str(salt), "1")
+        digests = self.chain.script("directDigests(bytes,uint256,bytes32[],uint256,uint256)", *arguments)["digests"]
+        logged = self.chain.script(
+            "direct(bytes,uint256,bytes32[],uint256,uint256,bytes[])", *arguments,
+            self.array(s["signature"] for s in self.sign(digests, 1, kind)),
+        )
+        # The probe's code stands at the EntryPoint's address for this call only.
+        entry = self.addresses["entryPoint"]
+        code = self.chain.rpc("eth_getCode", self.addresses["probe"], "latest")["result"]
+        answer = self.chain.rpc(
+            "eth_call", {"from": self.chain.sender, "to": entry, "data": logged["validation"]}, "latest", {entry: {"code": code}},
+        )
+        if "error" in answer:
+            raise RuntimeError(json.dumps(answer["error"])[:400])
+        gas, validation_data = (int(answer["result"][2 + 64 * i:66 + 64 * i], 16) for i in range(2))
+        if validation_data:
+            raise RuntimeError(f"validateUserOp answered {validation_data:#x}")
+        return {"validateUserOpGas": gas}
 
     def prove(self, signatures, rate=None, repeats=1):
         """A native proof of the signed claims, the envelope the backend takes, and timings."""
@@ -360,8 +387,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("target", choices=("anvil", "nitro"))
     parser.add_argument("--sizes", type=int, nargs="+", default=[1, 8, 16, 32, 64, 128, 256])
-    parser.add_argument("--parts", nargs="+", default=["verifier", "direct", "aggregate", "batch", "sweep", "inline"])
-    parser.add_argument("--kinds", nargs="+", default=["solidity", "solidityUnrolled", "stylus", "stylusWithAggregator"],
+    parser.add_argument("--parts", nargs="+", default=["verifier", "validation", "direct", "aggregate", "batch", "sweep", "inline"])
+    parser.add_argument("--kinds", nargs="+", default=["solidity", "solidityUnrolled", "stylus", "stylusWithAggregator", "ecdsa"],
                         help="which direct verifiers to measure")
     parser.add_argument("--merge", action="store_true", help="add the chosen parts to the existing results file")
     parser.add_argument("--repeats", type=int, default=5, help="proving and augmenting runs per batch")
@@ -382,15 +409,15 @@ def main():
             except OSError:
                 time.sleep(0.2)
         stylus = ("0x" + "00" * 20, "0x" + "00" * 20)
-        parts = [part for part in args.parts if part in ("verifier", "direct", "batch")]
-        kinds = {"solidity": 0, "solidityUnrolled": 3}
+        parts = [part for part in args.parts if part in ("verifier", "validation", "direct", "batch")]
+        kinds = {"solidity": 0, "solidityUnrolled": 3, "ecdsa": ECDSA}
     else:
         chain = Chain("nitro", os.environ.get("NITRO_RPC_URL", "http://127.0.0.1:18549"))
         if chain.cast("chain-id", "--rpc-url", chain.url) != "412346":
             raise SystemExit("This target is a local Nitro development chain (412346)")
         stylus = (os.environ["NITRO_DIRECT_VERIFIER"], os.environ["NITRO_AGGREGATE_VERIFIER"])
         parts = args.parts
-        kinds = {"solidity": 0, "solidityUnrolled": 3, "stylus": 1, "stylusWithAggregator": 2}
+        kinds = {"solidity": 0, "solidityUnrolled": 3, "stylus": 1, "stylusWithAggregator": 2, "ecdsa": ECDSA}
 
     try:
         bench = Bench(chain, prover, exporter, stylus)
@@ -417,6 +444,12 @@ def main():
         if "verifier" in parts:
             results["verifier"] = bench.verifier()
             save()
+        if "validation" in parts:
+            results.setdefault("validation", {})
+            for name, kind in kinds.items():
+                if name != "stylusWithAggregator" and name in args.kinds:
+                    results["validation"][name] = bench.validation(kind)
+                    save()
         if "batch" in parts:
             results.setdefault("batch", {})
             for name, kind in kinds.items():
