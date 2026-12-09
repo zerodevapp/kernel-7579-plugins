@@ -57,6 +57,25 @@ contract ERC7913LeanSphincsVerifierTest is Test {
         assertEq(erc7913.verify(abi.encodePacked(pk), KAT_MESSAGE, hex"1234"), MAGIC_INVALID);
     }
 
+    function test_nativeUnrolledERC7913AndRejectsInvalidInputs() public {
+        (bytes32 pk, bytes memory sig) = _kat();
+        IERC7913SignatureVerifier native = IERC7913SignatureVerifier(address(unrolled));
+
+        // Native IERC7913SignatureVerifier on LeanSphincsVerifierUnrolled (zero wrapper hop)
+        uint256 g0 = gasleft();
+        bytes4 res = native.verify(abi.encodePacked(pk), KAT_MESSAGE, sig);
+        uint256 nativeGas = g0 - gasleft();
+        assertEq(res, MAGIC_OK);
+        emit log_named_uint("native unrolled ERC-7913 verify gas", nativeGas);
+
+        // Wrong digest, wrong key, wrong key lengths, truncated/empty sig all return 0xffffffff
+        assertEq(native.verify(abi.encodePacked(pk), ~KAT_MESSAGE, sig), MAGIC_INVALID);
+        assertEq(native.verify(abi.encodePacked(~pk), KAT_MESSAGE, sig), MAGIC_INVALID);
+        assertEq(native.verify(hex"", KAT_MESSAGE, sig), MAGIC_INVALID);
+        assertEq(native.verify(abi.encodePacked(pk, bytes1(0x01)), KAT_MESSAGE, sig), MAGIC_INVALID);
+        assertEq(native.verify(abi.encodePacked(pk), KAT_MESSAGE, hex"1234"), MAGIC_INVALID);
+    }
+
     function test_revertingUnderlyingVerifierReturnsInvalidWithoutReverting() public {
         RevertingLeanSphincsVerifier rev = new RevertingLeanSphincsVerifier();
         ERC7913LeanSphincsVerifier adapter = new ERC7913LeanSphincsVerifier(rev);
