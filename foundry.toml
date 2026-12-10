@@ -8,6 +8,17 @@ optimizer = true
 optimizer_runs = 20_000
 ast = true  # halmos needs AST; default profile is what halmos's internal `forge build` uses
 dynamic_test_linking = false  # halmos can't execute vm.deployCode; keep `new X()` bytecode inline
+fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+
+[[profile.default.additional_compiler_profiles]]
+name = "verifier_opt"
+optimizer = true
+optimizer_runs = 1_000_000
+via_ir = true
+
+[[profile.default.compilation_restrictions]]
+paths = "src/utils/{LeanSphincs,ERC7913LeanSphincsVerifier}.sol"
+optimizer_runs = 1_000_000
 
 [dependencies]
 eth-infinitism-account-abstraction = "0.9.0"
