@@ -10,7 +10,7 @@ import {LeanSphincsEncoding as Encoding} from "../utils/LeanSphincsEncoding.sol"
 abstract contract LeanSphincsModule {
     /// @dev 2-slot ERC-7562-associated key storage:
     /// - Slot +0: `pkWord0` (bytes 0..31 of 36-byte `P(18) || root(18)`)
-    /// - Slot +1 (packed): `pkTail` (bytes 32..35) + `installed` flag
+    /// - Slot +1 (packed): `pkTail` (bytes 32..35, bits 0..31) + `installed` flag (bits 32..39)
     struct KeySlot {
         bytes32 pkWord0;
         bytes4 pkTail;
@@ -80,9 +80,19 @@ abstract contract LeanSphincsModule {
         view
         returns (uint256)
     {
-        if (msg.sender != op.sender || !slot.installed) return 1;
+        if (msg.sender != op.sender) return 1;
+
         (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(op.signature);
-        if (mode == Encoding.INVALID || pkWord0 != slot.pkWord0 || pkTail != slot.pkTail) return 1;
+        if (mode == Encoding.INVALID) return 1;
+
+        // Single SLOAD of Slot +0 (`pkWord0`) and single SLOAD of Slot +1 (`pkTail` | `installed << 32`).
+        bytes32 storedW0;
+        uint256 slot1;
+        assembly ("memory-safe") {
+            storedW0 := sload(slot.slot)
+            slot1 := sload(add(slot.slot, 1))
+        }
+        if (((slot1 >> 32) & 1) == 0 || pkWord0 != storedW0 || pkTail != bytes4(uint32(slot1))) return 1;
 
         uint8 nonceMode = uint8(op.nonce >> 248);
         if (mode == Encoding.DIRECT) {
@@ -103,8 +113,16 @@ abstract contract LeanSphincsModule {
         returns (bytes4)
     {
         (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(signature);
+        if (mode != Encoding.DIRECT) return 0xffffffff;
+
+        bytes32 storedW0;
+        uint256 slot1;
+        assembly ("memory-safe") {
+            storedW0 := sload(slot.slot)
+            slot1 := sload(add(slot.slot, 1))
+        }
         if (
-            mode == Encoding.DIRECT && slot.installed && pkWord0 == slot.pkWord0 && pkTail == slot.pkTail
+            ((slot1 >> 32) & 1) != 0 && pkWord0 == storedW0 && pkTail == bytes4(uint32(slot1))
                 && _verifyDirect(
                     pkWord0, pkTail, Encoding.kernelDigest(msg.sender, hash), signature[Encoding.HEADER_SIZE:]
                 )
@@ -136,7 +154,6 @@ abstract contract LeanSphincsModule {
             mstore(add(ptr, 0x16c4), 0)
             calldatacopy(add(ptr, 0xc4), sig.offset, 5646)
 
-            mstore(0x00, 0)
             let ok := staticcall(gas(), target, ptr, 0x16e4, 0x00, 0x20)
             valid := and(and(ok, iszero(lt(returndatasize(), 0x20))), eq(mload(0x00), 1))
         }

@@ -442,7 +442,8 @@ def main():
         p_amst.terminate()
         p_amst.wait()
 
-    # 3. Arbitrum Nitro v3.12.2 (with deployed Stylus verifiers)
+    # 3. Arbitrum Nitro v3.12.2 (fresh devnode with deployed Stylus verifiers)
+    subprocess.run(["docker", "rm", "-f", "sphincs-nitro"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     nitro_url = subprocess.check_output([os.path.join(ROOT, "stylus/scripts/nitro-local.sh")], text=True).strip()
     stylus_native = subprocess.check_output([os.path.join(ROOT, "stylus/scripts/deploy.sh"), "direct-verifier"], text=True).strip().splitlines()[-1]
     stylus_wasm = subprocess.check_output([os.path.join(ROOT, "stylus/scripts/deploy.sh"), "direct-verifier-wasm-keccak"], text=True).strip().splitlines()[-1]

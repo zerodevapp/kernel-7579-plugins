@@ -26,12 +26,25 @@ library LeanSphincsEncoding {
 
     error InvalidPermissionWrapper();
 
-    function userOpDigest(bytes32 userOpHash) internal pure returns (bytes32) {
-        return keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash));
+    function userOpDigest(bytes32 userOpHash) internal pure returns (bytes32 digest) {
+        bytes32 typeHash = USER_OP_TYPEHASH;
+        assembly ("memory-safe") {
+            mstore(0x00, typeHash)
+            mstore(0x20, userOpHash)
+            digest := keccak256(0x00, 0x40)
+        }
     }
 
-    function kernelDigest(address account, bytes32 hash) internal view returns (bytes32) {
-        return keccak256(abi.encode(KERNEL_TYPEHASH, block.chainid, account, hash));
+    function kernelDigest(address account, bytes32 hash) internal view returns (bytes32 digest) {
+        bytes32 typeHash = KERNEL_TYPEHASH;
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            mstore(ptr, typeHash)
+            mstore(add(ptr, 0x20), chainid())
+            mstore(add(ptr, 0x40), and(account, 0xffffffffffffffffffffffffffffffffffffffff))
+            mstore(add(ptr, 0x60), hash)
+            digest := keccak256(ptr, 0x80)
+        }
     }
 
     /// @dev Parses a 36-byte public key (`P(18) || root(18)`) from calldata into `(pkWord0, pkTail)`.
@@ -63,20 +76,39 @@ library LeanSphincsEncoding {
         }
     }
 
+    /// @dev Zero-slice assembly decode of `PROFILE(3) || mode(1) || publicKey(36) [|| sig(5646)]`.
     function decode(bytes calldata payload) internal pure returns (uint8 mode, bytes32 pkWord0, bytes4 pkTail) {
-        uint256 length = payload.length;
-        if (length < HEADER_SIZE || bytes3(payload[:3]) != PROFILE) return (INVALID, bytes32(0), bytes4(0));
-        mode = uint8(payload[3]);
-        if (mode == COMPACT) {
-            if (length != HEADER_SIZE) return (INVALID, bytes32(0), bytes4(0));
-        } else if (mode > ORIGINAL || length != HEADER_SIZE + SIGNATURE_SIZE) {
-            return (INVALID, bytes32(0), bytes4(0));
+        mode = INVALID;
+        assembly ("memory-safe") {
+            let len := payload.length
+            if iszero(lt(len, 40)) {
+                let off := payload.offset
+                let w0 := calldataload(off)
+                // Top 3 bytes must equal PROFILE (`0x4c0201`).
+                if eq(shr(232, w0), 0x4c0201) {
+                    let m := byte(3, w0)
+                    let validLen := or(and(eq(m, 2), eq(len, 40)), and(lt(m, 2), eq(len, 5686)))
+                    if validLen {
+                        mode := m
+                        pkWord0 := calldataload(add(off, 4))
+                        pkTail := and(
+                            calldataload(add(off, 36)),
+                            0xffffffff00000000000000000000000000000000000000000000000000000000
+                        )
+                    }
+                }
+            }
         }
-        (pkWord0, pkTail) = parsePublicKey(payload[4:HEADER_SIZE]);
     }
 
-    function compact(bytes32 pkWord0, bytes4 pkTail) internal pure returns (bytes memory) {
-        return abi.encodePacked(PROFILE, COMPACT, pkWord0, pkTail);
+    function compact(bytes32 pkWord0, bytes4 pkTail) internal pure returns (bytes memory out) {
+        out = new bytes(HEADER_SIZE);
+        assembly ("memory-safe") {
+            // Bytes 0..3: PROFILE(3) || COMPACT(1) = 0x4c020102; bytes 4..31: pkWord0[0..27]
+            mstore(add(out, 32), or(shl(224, 0x4c020102), shr(32, pkWord0)))
+            // Bytes 32..35: pkWord0[28..31]; bytes 36..39: pkTail[0..3]
+            mstore(add(out, 64), or(shl(224, pkWord0), shr(32, pkTail)))
+        }
     }
 
     /// @dev For the root lane both forms are possible, with disjoint first words.
@@ -85,7 +117,13 @@ library LeanSphincsEncoding {
         pure
         returns (bytes calldata payload, uint256 parts)
     {
-        if (validationType != 2 && signature.length >= 3 && bytes3(signature[:3]) == PROFILE) {
+        bool isDirectEnvelope;
+        assembly ("memory-safe") {
+            if and(iszero(eq(validationType, 2)), iszero(lt(signature.length, 3))) {
+                isDirectEnvelope := eq(shr(232, calldataload(signature.offset)), 0x4c0201)
+            }
+        }
+        if (isDirectEnvelope) {
             return (signature, 0);
         }
         if (
@@ -98,21 +136,28 @@ library LeanSphincsEncoding {
 
         payload = signature[:0];
         uint256 tail = 64 + 32 * parts;
-        for (uint256 i; i < parts; ++i) {
+        for (uint256 i; i < parts;) {
             if (tail + 32 > signature.length || _word(signature, 64 + 32 * i) != tail - 64) {
                 revert InvalidPermissionWrapper();
             }
             uint256 length = _word(signature, tail);
-            tail += 32;
+            unchecked {
+                tail += 32;
+            }
             if (length > signature.length - tail) revert InvalidPermissionWrapper();
             payload = signature[tail:tail + length];
-            tail += length;
+            unchecked {
+                tail += length;
+            }
             uint256 padding = (32 - (length & 31)) & 31;
             if (tail + padding > signature.length) revert InvalidPermissionWrapper();
             if (padding != 0 && (_word(signature, tail) >> (8 * (32 - padding))) != 0) {
                 revert InvalidPermissionWrapper();
             }
-            tail += padding;
+            unchecked {
+                tail += padding;
+                ++i;
+            }
         }
         if (tail != signature.length) revert InvalidPermissionWrapper();
     }

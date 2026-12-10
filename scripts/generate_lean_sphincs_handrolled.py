@@ -8,19 +8,19 @@ implementing BOTH:
   - `IERC7913SignatureVerifier.verify(bytes calldata key, bytes32 hash, bytes calldata sig) -> bytes4`
 
 Key EVM-level optimizations over upstream Solidity/Yul `LeanSphincs.sol` (81,967 gas warm):
-  1. Native dual-selector dispatch: eliminates the +4,600 gas ERC-7913 wrapper hop & 5,646B copy.
+  1. Native dual-selector dispatch with branchless `MEM_RET_OK` return: eliminates the +4,600 gas
+     ERC-7913 wrapper hop & 5,646B calldata copy and early-exits on non-zero `P`/`m1` padding.
   2. 36 inlined computed-`JUMP` fallthrough WOTS+C chains inside `sub_wots`, padded to an exact
-     16-byte stride using zero-extra-gas `PUSH2` immediates (`0x0027`, `0x0028`, `0x003A`):
-     - Even chains compute the jump offset directly as `byte_k & 0xF0` (zero `SHR`, zero `MUL`!).
-     - Odd chains use `(byte_k & 0x0F) << 4` (3-gas `SHL` instead of 5-gas `MUL`).
+     16-byte stride using zero-extra-gas `PUSH2`/`PUSH3` immediates (`PUSH0` at `step == 0`):
+     - Pre-shifts `digits >> 112` once for SWAR (`SWAR_MUL_9_SHL112` wraps upper terms mod 2^256)
+       and extracts `16 * d_i` directly via `(d112 >> (136 - 4*i)) & 0xF0` (zero `BYTE`, zero `MUL`).
      - Zero return jumps, zero binary-tree branches, zero per-step loop overhead.
-  3. All 16 FORS trees fully inlined with compile-time calldata offsets, direct `d0` bitfield slicing
-     (no per-tree `d0` shift), `MSTORE(0x20, t0 << 192)` level-0 ADRS writes, constant `fors_base_1`
-     level-1 writes, compile-time constant `MSTORE8(0x26, tree_idx >> (lvl-2))` on trees 0..7,
-     `MSTORE8`-only updates on levels 7..9, and constant `MSTORE8(0x27, tree_idx)` on level 10.
-  4. Zero-`CALLDATACOPY` Merkle steps (`CALLDATALOAD` + 1-branch `SWAP1` + `MSTORE(0x28)/MSTORE(0x3a)`),
-     inlined `path18`, and `MSTORE8`-only ADRS across all 5 levels of `path5` and top 8 levels of `path18`.
-  5. Clean stack-consuming subroutine calls and byte-pair nibble decoding (`BYTE(k, digits)`).
+  3. All 16 FORS trees and all hypertree Merkle paths (`path5` ×2 + `path18`) fully inlined using
+     immutable `idx0` on stack + pre-write `MSTORE(0x20, (lvl << 224) | (idx0 << (192 - lvl)))`
+     before `MSTORE(0x28, left)` (spilled low bits overwritten immediately by `MSTORE(0x28)`),
+     bit-mask parity `idx0 & (1 << (lvl - 1))`, and 9-gas compile-time constant ADRS at top levels.
+  4. 100% stack-resident hypertree Layers 0..2 (`p_sig`, `tail`, `tree`, `lay`, `leaf` never spill
+     to memory; max memory footprint 0x360).
 """
 
 import os
@@ -117,13 +117,7 @@ class Asm:
 
 # Scratch memory slots (above 0x31d end of WOTS pk buffer)
 MEM_ROOT = 0x320
-MEM_P_SIG = 0x340
-MEM_TAIL = 0x360
-MEM_PAD_BAD = 0x380
-MEM_IS_7913 = 0x3A0
-MEM_TREE = 0x3C0
-MEM_LEAF = 0x3E0
-MEM_LAY = 0x400
+MEM_RET_OK = 0x340
 
 MASK18 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0000000000000000000000000000
 SEL_LEAN_SPHINCS = 0xF2FD7E98  # verify(bytes32,bytes32,bytes32,bytes32,bytes)
@@ -136,21 +130,76 @@ CONTEXT_WORD_40 = 0x4E43533A6E31383A68352E352E31383A6B31366131307731367633365433
 
 SWAR_MASK_NIB = 0x0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F
 SWAR_MASK_BYTE = 0x00FF00FF00FF00FF00FF00FF00FF00FF00FF
-SWAR_MUL_9 = 0x000100010001000100010001000100010001
+# Pre-shifted by 112 bits so the 9-lane sum lands in bits 240..255 and upper convolution terms wrap mod 2^256!
+SWAR_MUL_9_SHL112 = 0x000100010001000100010001000100010001 << 112
+
+
+def emit_merkle_levels(a: Asm, prefix: str, p_dup: str, height: int, base_off: int, const_top_idx: int = 0):
+    """Emit `height` inlined Merkle levels using immutable `idx0` on stack and pre-write `MSTORE(0x20)`.
+    Trick: `(lvl << 224) | (idx0 << (192 - lvl))` places exact `(lvl, idx0 >> lvl)` into bytes `0x20..0x27`,
+    and the low `lvl` bits spilling into `0x28..0x2A` are immediately overwritten by `MSTORE(0x28, left)`.
+    Parity check uses `idx0 & (1 << (lvl - 1))` directly (no SHR, no mutating idx, no base word on stack).
+    At the final level `height`, `idx0 >> height` is compile-time constant `const_top_idx`, so ADRS is a
+    single 9-gas `PUSH; PUSH 0x20; MSTORE`.
+
+    Entry stack: [..., p, ..., idx0, h0]  (where `p` is at `p_dup` when stack is `[..., idx0, h]`)
+    Exit  stack: [..., h_root]            (`idx0` is consumed and popped at final level)
+    """
+    for lvl in range(1, height + 1):
+        sib_off = base_off + 18 * (lvl - 1)
+        is_last = (lvl == height)
+
+        # 1. Write bytes 0x20..0x27 = (lvl << 224) | ((idx0 >> lvl) << 192) BEFORE MSTORE(0x28)
+        if is_last:
+            a.push((lvl << 224) | (const_top_idx << 192))
+            a.push(0x20)
+            a.op("MSTORE")
+        else:
+            a.op("DUP2")  # idx0
+            a.push(192 - lvl)
+            a.op("SHL")
+            a.push(lvl << 224)
+            a.op("OR")
+            a.push(0x20)
+            a.op("MSTORE")
+
+        # 2. Load sibling, branch on bit (lvl - 1) of idx0, store (left, right) at (0x28, 0x3A)
+        a.op(p_dup)  # p
+        if sib_off != 0:
+            a.push(sib_off)
+            a.op("ADD")
+        a.op("CALLDATALOAD")  # [..., idx0, h, sib]
+        a.op("DUP3")          # idx0
+        a.push(1 << (lvl - 1))
+        a.op("AND")
+        lbl_ns = f"{prefix}_ns_{lvl}"
+        a.jumpi(lbl_ns)
+        a.op("SWAP1")
+        a.jumpdest(lbl_ns)
+        a.push(0x28)
+        a.op("MSTORE")
+        a.push(0x3A)
+        a.op("MSTORE")        # [..., idx0]
+        if is_last:
+            a.op("POP")       # pop idx0
+        a.push(0x4C)
+        a.push(0)
+        a.op("KECCAK256")     # [..., (idx0,) h_next]
 
 
 def emit_inlined_fors_tree(a: Asm, tree_idx: int):
     """Fully inlined FORS tree `tree_idx` (0..15).
-    Precondition: memory[0x08..0x1F] already holds `tail || tree || type=3 || leaf`.
-    Entry stack: [d0, p, fors_base_1]  (where fors_base_1 = fors_base | (1 << 32))
-    Exit  stack: [d0, p, fors_base_1]  (for tree_idx < 15), or [] (for tree_idx == 15)
+    Precondition: memory[0x08..0x1F] already holds `tail || layer=0 || tree || type=3 || leaf`.
+    Entry stack: [..., p, d0]  (d0 on top for zero-cost consume on tree 15!)
+    Exit  stack: [..., p, d0]  (for tree_idx < 15), or [..., p] (for tree_idx == 15)
     """
     p_base = 18 + 198 * tree_idx
     shift_amt = 246 - 10 * tree_idx
+    is_last_tree = (tree_idx == 15)
 
     # 1. Extract t0 = (tree_idx << 10) | ((d0 >> shift_amt) & 0x3FF)
-    #    For tree_idx == 15, consume d0? Keep stack uniform during levels 0..10, drop at end.
-    a.op("DUP3")  # d0
+    if not is_last_tree:
+        a.op("DUP1")  # d0
     a.push(shift_amt)
     a.op("SHR")
     if tree_idx != 0:
@@ -158,16 +207,17 @@ def emit_inlined_fors_tree(a: Asm, tree_idx: int):
         a.op("AND")
         a.push(tree_idx << 10)
         a.op("OR")
-    # Stack: [d0, p, fors_base_1, t0]
+    # Stack: [..., p, (d0,) t0]
+    p_dup_l0 = "DUP2" if is_last_tree else "DUP3"
+    p_dup_levels = "DUP3" if is_last_tree else "DUP4"
 
-    # 2. Level 0 leaf hash:
-    #    Write 0x20..0x27 = (0 << 224) | (t0 << 192) BEFORE MSTORE(0x28, sk)!
+    # 2. Level 0 leaf hash: write 0x20..0x27 = (0 << 224) | (t0 << 192) BEFORE MSTORE(0x28, sk)
     a.op("DUP1")
     a.push(192)
     a.op("SHL")
     a.push(0x20)
     a.op("MSTORE")
-    a.op("DUP3")  # p
+    a.op(p_dup_l0)  # p
     a.push(p_base)
     a.op("ADD")
     a.op("CALLDATALOAD")
@@ -176,360 +226,13 @@ def emit_inlined_fors_tree(a: Asm, tree_idx: int):
     a.push(0x3A)
     a.push(0)
     a.op("KECCAK256")
-    # Stack: [d0, p, fors_base_1, t0, h0]
+    # Stack: [..., p, (d0,) t0, h0]
 
-    # 3. Level 1: ADRS = fors_base_1 | (t0 >> 1) (constant fors_base_1, zero ADD/SWAP!)
-    a.op("DUP4")  # p
-    a.push(p_base + 18)
-    a.op("ADD")
-    a.op("CALLDATALOAD")
-    a.push(1)
-    a.op("DUP4")  # t0
-    a.op("AND")
-    a.jumpi(f"f{tree_idx}_ns_1")
-    a.op("SWAP1")
-    a.jumpdest(f"f{tree_idx}_ns_1")
-    a.push(0x28)
-    a.op("MSTORE")
-    a.push(0x3A)
-    a.op("MSTORE")
-    # Stack: [d0, p, fors_base_1, t0]
-    a.push(1)
-    a.op("SHR")   # t1
-    a.op("DUP2")  # fors_base_1
-    a.op("DUP2")  # t1
-    a.op("OR")
-    a.push(0x08)
-    a.op("MSTORE")
-    a.push(0x4C)
-    a.push(0)
-    a.op("KECCAK256")
-    # Stack: [d0, p, fors_base_1, t1, h1]
-
-    if tree_idx <= 7:
-        # Trees 0..7: byte 0x26 at level lvl (2..9) is compile-time constant `tree_idx >> (lvl - 2)`!
-        # At level 1, byte 0x26 was `(tree_idx << 1) | bit`, so it is ALWAYS unknown entering level 2.
-        prev_b26 = None
-        for lvl in range(2, 10):
-            sib_off = p_base + 18 * lvl
-            a.op("DUP4")  # p
-            a.push(sib_off)
-            a.op("ADD")
-            a.op("CALLDATALOAD")
-            a.push(1)
-            a.op("DUP4")  # t
-            a.op("AND")
-            a.jumpi(f"f{tree_idx}_ns_{lvl}")
-            a.op("SWAP1")
-            a.jumpdest(f"f{tree_idx}_ns_{lvl}")
-            a.push(0x28)
-            a.op("MSTORE")
-            a.push(0x3A)
-            a.op("MSTORE")
-            # [d0, p, fors_base_1, t]
-            a.push(1)
-            a.op("SHR")
-            a.push(lvl)
-            a.push(0x23)
-            a.op("MSTORE8")
-            b26 = tree_idx >> (lvl - 2)
-            if b26 != prev_b26:
-                a.push(b26)
-                a.push(0x26)
-                a.op("MSTORE8")
-                prev_b26 = b26
-            a.op("DUP1")
-            a.push(0x27)
-            a.op("MSTORE8")
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
-    else:
-        # Trees 8..15: levels 2..6 mutate a working `base` (in place on tree 15, DUP3 copy on trees 8..14).
-        if tree_idx < 15:
-            # [d0, p, fors_base_1, t1, h1] -> [d0, p, fors_base_1, b_cur, t1, h1]
-            a.op("DUP3")
-            a.op("SWAP2")
-            a.op("SWAP1")
-            p_dup = "DUP5"
-        else:
-            # Tree 15 mutates fors_base_1 directly (no copy, no restore!)
-            p_dup = "DUP4"
-
-        idx_top = True
-        for lvl in range(2, 7):
-            sib_off = p_base + 18 * lvl
-            a.op(p_dup)  # p
-            a.push(sib_off)
-            a.op("ADD")
-            a.op("CALLDATALOAD")
-            a.push(1)
-            a.op("DUP4" if idx_top else "DUP5")
-            a.op("AND")
-            a.jumpi(f"f{tree_idx}_ns_{lvl}")
-            a.op("SWAP1")
-            a.jumpdest(f"f{tree_idx}_ns_{lvl}")
-            a.push(0x28)
-            a.op("MSTORE")
-            a.push(0x3A)
-            a.op("MSTORE")
-            if idx_top:
-                a.push(1)
-                a.op("SHR")
-                a.op("SWAP1")
-                a.push(1 << 32)
-                a.op("ADD")
-                a.op("DUP1")
-                a.op("DUP3")
-                a.op("OR")
-                a.push(0x08)
-                a.op("MSTORE")
-                idx_top = False
-            else:
-                a.push(1 << 32)
-                a.op("ADD")
-                a.op("SWAP1")
-                a.push(1)
-                a.op("SHR")
-                a.op("DUP1")
-                a.op("DUP3")
-                a.op("OR")
-                a.push(0x08)
-                a.op("MSTORE")
-                idx_top = True
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
-
-        # After lvl=6 (5 iterations: lvl 2->F, 3->T, 4->F, 5->T, 6->F -> idx_top is False!)
-        # Stack: [..., t6, b_cur, h6]. Drop b_cur (or keep fors_base_1 on tree 15) -> [d0, p, fors_base_1, t6, h6]!
-        assert not idx_top
-        if tree_idx < 15:
-            # [d0, p, fors_base_1, t6, b_cur, h6] -> SWAP1; POP -> [d0, p, fors_base_1, t6, h6]
-            a.op("SWAP1")
-            a.op("POP")
-        else:
-            # [d0, p, t6, b_cur, h6] -> SWAP1; POP -> [d0, p, t6, h6]
-            a.op("SWAP1")
-            a.op("POP")
-
-        # Levels 7..9: byte 0x26 is already 0 from lvl=6!
-        p_dup_hi = "DUP4" if tree_idx < 15 else "DUP3"
-        for lvl in range(7, 10):
-            sib_off = p_base + 18 * lvl
-            a.op(p_dup_hi)  # p
-            a.push(sib_off)
-            a.op("ADD")
-            a.op("CALLDATALOAD")
-            a.push(1)
-            a.op("DUP4")  # t
-            a.op("AND")
-            a.jumpi(f"f{tree_idx}_ns_{lvl}")
-            a.op("SWAP1")
-            a.jumpdest(f"f{tree_idx}_ns_{lvl}")
-            a.push(0x28)
-            a.op("MSTORE")
-            a.push(0x3A)
-            a.op("MSTORE")
-            a.push(1)
-            a.op("SHR")
-            a.push(lvl)
-            a.push(0x23)
-            a.op("MSTORE8")
-            a.op("DUP1")
-            a.push(0x27)
-            a.op("MSTORE8")
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
-
-    # Level 10: t10 is compile-time constant `tree_idx`!
-    # Stack: [d0, p, fors_base_1, t9, h9] (trees 0..14) or [d0, p, t9, h9] (tree 15)
-    p_dup_10 = "DUP4" if tree_idx < 15 else "DUP3"
-    a.op(p_dup_10)  # p
-    a.push(p_base + 180)
-    a.op("ADD")
-    a.op("CALLDATALOAD")
-    a.push(1)
-    a.op("DUP4")  # t9
-    a.op("AND")
-    a.jumpi(f"f{tree_idx}_ns_10")
-    a.op("SWAP1")
-    a.jumpdest(f"f{tree_idx}_ns_10")
-    a.push(0x28)
-    a.op("MSTORE")
-    a.push(0x3A)
-    a.op("MSTORE")
-    a.op("POP")  # pop t9
-    a.push(10)
-    a.push(0x23)
-    a.op("MSTORE8")
-    a.push(tree_idx)
-    a.push(0x27)
-    a.op("MSTORE8")
-    a.push(0x4C)
-    a.push(0)
-    a.op("KECCAK256")
+    # 3. Levels 1..10 (with compile-time constant top index = tree_idx at level 10)
+    emit_merkle_levels(a, f"f{tree_idx}", p_dup_levels, 10, p_base + 18, const_top_idx=tree_idx)
+    # Stack: [..., p, (d0,) h_root]
     a.push(0x88 + 18 * tree_idx)
     a.op("MSTORE")
-    if tree_idx == 15:
-        a.op("POP")  # pop p
-        a.op("POP")  # pop d0
-
-
-def emit_path5(a: Asm):
-    """Height-5 Merkle path subroutine (`idx < 32`, 1-byte index -> `MSTORE8`-only ADRS updates!).
-    Entry stack: [ret_pc, p, base, idx, h0]
-    Exit  stack: [h_root]  (jumps to ret_pc)
-    """
-    a.op("SWAP2")
-    a.push(0x08)
-    a.op("MSTORE")
-    a.op("SWAP1")
-    # Stack: [ret_pc, p, idx, h]
-    for lvl in range(1, 6):
-        sib_off = 18 * (lvl - 1)
-        is_last = (lvl == 5)
-        a.op("DUP3")  # p
-        if sib_off != 0:
-            a.push(sib_off)
-            a.op("ADD")
-        a.op("CALLDATALOAD")
-        a.push(1)
-        a.op("DUP4")
-        a.op("AND")
-        a.jumpi(f"p5_ns_{lvl}")
-        a.op("SWAP1")
-        a.jumpdest(f"p5_ns_{lvl}")
-        a.push(0x28)
-        a.op("MSTORE")
-        a.push(0x3A)
-        a.op("MSTORE")
-        if is_last:
-            a.op("POP")  # pop idx
-            a.op("POP")  # pop p
-            a.push(5)
-            a.push(0x23)
-            a.op("MSTORE8")
-            a.push(0)
-            a.push(0x27)
-            a.op("MSTORE8")
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
-            a.op("SWAP1")
-            a.op("JUMP")
-        else:
-            a.push(1)
-            a.op("SHR")
-            a.push(lvl)
-            a.push(0x23)
-            a.op("MSTORE8")
-            a.op("DUP1")
-            a.push(0x27)
-            a.op("MSTORE8")
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
-
-
-def emit_inlined_path18(a: Asm):
-    """Inlined Height-18 Merkle path (Layer 2, called exactly once).
-    Entry stack: [p, base, idx, h0]
-    Exit  stack: [h_root]
-    """
-    idx_top = True
-    for lvl in range(1, 11):
-        sib_off = 18 * (lvl - 1)
-        a.op("DUP4")  # p
-        if sib_off != 0:
-            a.push(sib_off)
-            a.op("ADD")
-        a.op("CALLDATALOAD")
-        a.push(1)
-        a.op("DUP4" if idx_top else "DUP5")
-        a.op("AND")
-        lbl_ns = f"p18_ns_{lvl}"
-        a.jumpi(lbl_ns)
-        a.op("SWAP1")
-        a.jumpdest(lbl_ns)
-        a.push(0x28)
-        a.op("MSTORE")
-        a.push(0x3A)
-        a.op("MSTORE")
-        if idx_top:
-            a.push(1)
-            a.op("SHR")
-            a.op("SWAP1")
-            a.push(1 << 32)
-            a.op("ADD")
-            a.op("DUP1")
-            a.op("DUP3")
-            a.op("OR")
-            a.push(0x08)
-            a.op("MSTORE")
-            idx_top = False
-        else:
-            a.push(1 << 32)
-            a.op("ADD")
-            a.op("SWAP1")
-            a.push(1)
-            a.op("SHR")
-            a.op("DUP1")
-            a.op("DUP3")
-            a.op("OR")
-            a.push(0x08)
-            a.op("MSTORE")
-            idx_top = True
-        a.push(0x4C)
-        a.push(0)
-        a.op("KECCAK256")
-
-    # After lvl=10 (even -> idx_top is True!): [p, base+10<<32, idx10, h10], idx10 <= 255, mem[0x25..0x26] == 0!
-    a.op("SWAP2")
-    a.op("POP")
-    a.op("SWAP1")
-    for lvl in range(11, 19):
-        sib_off = 18 * (lvl - 1)
-        is_last = (lvl == 18)
-        a.op("DUP3")  # p
-        a.push(sib_off)
-        a.op("ADD")
-        a.op("CALLDATALOAD")
-        a.push(1)
-        a.op("DUP4")
-        a.op("AND")
-        a.jumpi(f"p18_ns_{lvl}")
-        a.op("SWAP1")
-        a.jumpdest(f"p18_ns_{lvl}")
-        a.push(0x28)
-        a.op("MSTORE")
-        a.push(0x3A)
-        a.op("MSTORE")
-        if is_last:
-            a.op("POP")  # pop idx
-            a.op("POP")  # pop p
-            a.push(18)
-            a.push(0x23)
-            a.op("MSTORE8")
-            a.push(0)
-            a.push(0x27)
-            a.op("MSTORE8")
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
-        else:
-            a.push(1)
-            a.op("SHR")
-            a.push(lvl)
-            a.push(0x23)
-            a.op("MSTORE8")
-            a.op("DUP1")
-            a.push(0x27)
-            a.op("MSTORE8")
-            a.push(0x4C)
-            a.push(0)
-            a.op("KECCAK256")
 
 
 def build_runtime() -> bytes:
@@ -565,8 +268,9 @@ def build_runtime() -> bytes:
     a.op("LT")
     a.jumpi("bad_calldata")
 
-    a.push(0)
-    a.push(MEM_IS_7913)
+    # Store success return value (`1`) once for branchless final return
+    a.push(1)
+    a.push(MEM_RET_OK)
     a.op("MSTORE")
 
     a.push(0x84)
@@ -596,11 +300,10 @@ def build_runtime() -> bytes:
     a.op("CALLDATASIZE")
     a.op("LT")
     a.jumpi("bad_calldata")
-    a.push(MEM_P_SIG)
-    a.op("MSTORE")
+    # Stack: [p_sig]
 
     a.push(0x04)
-    a.op("CALLDATALOAD")  # P
+    a.op("CALLDATALOAD")  # [p_sig, P]
     a.op("DUP1")
     a.push(144)
     a.op("SHL")
@@ -612,8 +315,8 @@ def build_runtime() -> bytes:
     a.op("SWAP1")
     a.op("SWAP2")
     a.op("OR")
-    a.push(MEM_PAD_BAD)
-    a.op("MSTORE")
+    # Early fail if non-zero padding in low 14B of P or low 28B of m1!
+    a.jumpi("ret_fail")
     a.push(0x80)
     a.op("MSTORE")
     a.push(0x44)
@@ -621,7 +324,7 @@ def build_runtime() -> bytes:
     a.push(0x60)
     a.op("MSTORE")
     a.push(0x24)
-    a.op("CALLDATALOAD")  # root
+    a.op("CALLDATALOAD")  # [p_sig, P, root]
     a.jump("core_verify")
 
     # -------------------------------------------------------------------------
@@ -633,8 +336,8 @@ def build_runtime() -> bytes:
     a.op("LT")
     a.jumpi("bad_calldata")
 
-    a.push(1)
-    a.push(MEM_IS_7913)
+    a.push(ERC7913_OK)
+    a.push(MEM_RET_OK)
     a.op("MSTORE")
 
     a.push(0x04)
@@ -665,6 +368,7 @@ def build_runtime() -> bytes:
     a.op("CALLDATASIZE")
     a.op("LT")
     a.jumpi("bad_calldata")
+    # Stack: [p_key]
 
     a.push(0x44)
     a.op("CALLDATALOAD")
@@ -693,48 +397,41 @@ def build_runtime() -> bytes:
     a.op("CALLDATASIZE")
     a.op("LT")
     a.jumpi("bad_calldata")
-    a.push(MEM_P_SIG)
-    a.op("MSTORE")
+    # Stack: [p_key, p_sig]
 
     a.push(0x24)
     a.op("CALLDATALOAD")
     a.push(0x60)
     a.op("MSTORE")
-    a.push(0)
-    a.push(0x80)
-    a.op("MSTORE")
-    a.push(0)
-    a.push(MEM_PAD_BAD)
-    a.op("MSTORE")
+    # Note: 0x80 and MEM_PAD_BAD are already 0 (fresh EVM memory)!
 
+    a.op("SWAP1")          # [p_sig, p_key]
+    # Note: P does not need MASK18 — every use of P overwrites bytes >= 18 or shifts them out via SHR(112)!
     a.op("DUP1")
-    a.op("CALLDATALOAD")
-    a.push(MASK18)
-    a.op("AND")
+    a.op("CALLDATALOAD")   # [p_sig, p_key, P_raw]
     a.op("SWAP1")
     a.push(18)
     a.op("ADD")
     a.op("CALLDATALOAD")
     a.push(MASK18)
-    a.op("AND")
+    a.op("AND")            # [p_sig, P_raw, root]
 
     # =========================================================================
-    # 1. Core Verification: Digest + Setup (Stack: [P, root])
+    # 1. Core Verification: Digest + Setup (Stack: [p_sig, P, root])
     # =========================================================================
     a.jumpdest("core_verify")
     a.op("DUP1")
     a.push(MEM_ROOT)
     a.op("MSTORE")
-    a.push(MEM_P_SIG)
-    a.op("MLOAD")
-    a.op("CALLDATALOAD")
+    a.op("DUP3")           # p_sig
+    a.op("CALLDATALOAD")   # R
     a.push(0)
     a.op("MSTORE")
-    a.op("DUP2")
+    a.op("DUP2")           # P
     a.push(0x12)
     a.op("MSTORE")
     a.push(0x24)
-    a.op("MSTORE")
+    a.op("MSTORE")         # [p_sig, P]
     a.push(CONTEXT_WORD_36)
     a.push(0x36)
     a.op("MSTORE")
@@ -743,9 +440,9 @@ def build_runtime() -> bytes:
     a.op("MSTORE")
     a.push(0x84)
     a.push(0)
-    a.op("KECCAK256")  # [P, d0]
+    a.op("KECCAK256")      # [p_sig, P, d0]
 
-    a.op("SWAP1")      # [d0, P]
+    a.op("SWAP1")          # [p_sig, d0, P]
     a.op("DUP1")
     a.push(0)
     a.op("MSTORE")
@@ -755,37 +452,36 @@ def build_runtime() -> bytes:
     a.push(112)
     a.op("SHR")
     a.push(176)
-    a.op("SHL")        # [d0, tail]
-    a.op("DUP1")
-    a.push(MEM_TAIL)
-    a.op("MSTORE")
+    a.op("SHL")            # [p_sig, d0, tail]
+    a.op("SWAP2")          # [tail, d0, p_sig]
+    a.op("SWAP1")          # [tail, p_sig, d0]
 
-    a.op("DUP2")
+    a.op("DUP1")
     a.push(72)
     a.op("SHR")
     a.push(0x7FFFFF)
-    a.op("AND")        # [d0, tail, tree]
-    a.op("DUP1")
-    a.push(MEM_TREE)
-    a.op("MSTORE")
+    a.op("AND")            # [tail, p_sig, d0, tree]
+    a.op("SWAP2")          # [tail, tree, d0, p_sig]
+    a.op("SWAP1")          # [tail, tree, p_sig, d0]
+
+    a.op("DUP4")           # tail
+    a.op("DUP4")           # tree
     a.push(104)
     a.op("SHL")
-    a.op("OR")         # [d0, lay0]
-    a.op("DUP1")
-    a.push(MEM_LAY)
-    a.op("MSTORE")
+    a.op("OR")             # [tail, tree, p_sig, d0, lay0]
+    a.op("SWAP2")          # [tail, tree, lay0, d0, p_sig]
+    a.op("SWAP1")          # [tail, tree, lay0, p_sig, d0]
 
-    a.op("DUP2")       # d0
+    a.op("DUP1")           # d0
     a.push(64)
     a.op("SHR")
     a.push(0x1F)
-    a.op("AND")        # [d0, lay0, leaf]
-    a.op("DUP1")
-    a.push(MEM_LEAF)
-    a.op("MSTORE")
+    a.op("AND")            # [tail, tree, lay0, p_sig, d0, leaf0]
+    a.op("DUP4")           # lay0
+    a.op("DUP2")           # leaf0
     a.push(64)
     a.op("SHL")
-    a.op("OR")         # [d0, layLeaf]
+    a.op("OR")             # [tail, tree, lay0, p_sig, d0, leaf0, lay0Leaf]
 
     a.op("DUP1")
     a.push(4 << 96)
@@ -793,18 +489,16 @@ def build_runtime() -> bytes:
     a.push(0x68)
     a.op("MSTORE")
 
-    # Pre-seed memory[0x08..0x1F] ONCE with fors_base (`type=3`), and keep `fors_base_1 = fors_base | (1<<32)` on stack!
-    a.push((3 << 96) | (1 << 32))
-    a.op("OR")         # [d0, fors_base_1]
-    a.op("DUP1")
+    # Seed memory[0x08..0x1F] ONCE with fors_base (`type=3`); never overwritten across all 16 FORS trees!
+    a.push(3 << 96)
+    a.op("OR")
     a.push(0x08)
-    a.op("MSTORE")
-    a.push(MEM_P_SIG)
-    a.op("MLOAD")      # [d0, fors_base_1, p]
-    a.op("SWAP1")      # [d0, p, fors_base_1]
+    a.op("MSTORE")         # [tail, tree, lay0, p_sig, d0, leaf0]
+    a.op("SWAP2")          # [tail, tree, lay0, leaf0, d0, p_sig]
+    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, d0]
 
     # =========================================================================
-    # 2. All 16 FORS Trees Fully Inlined (Stack: [d0, p, fors_base_1] -> [])
+    # 2. All 16 FORS Trees Fully Inlined (Stack: [..., p_sig, d0] -> [..., p_sig])
     # =========================================================================
     for tree_idx in range(16):
         emit_inlined_fors_tree(a, tree_idx)
@@ -812,151 +506,155 @@ def build_runtime() -> bytes:
     # FORS public key (bottom message M0)
     a.push(328)
     a.push(0x60)
-    a.op("KECCAK256")  # [M0]
+    a.op("KECCAK256")      # [tail, tree, lay0, leaf0, p_sig, M0]
 
     # =========================================================================
-    # 3. Hypertree Layers 0, 1, 2 (stack holds single message [M] between steps)
+    # 3. Hypertree Layers 0, 1, 2 (100% register/stack-resident — zero memory spills!)
     # =========================================================================
-    # Clean stack-consuming call helpers (no trailing SWAP1+POP!):
-    def call_wots(layer: int, sig_offset: int, base_expr_fn):
-        # Entry: [M]
-        a.push_label(f"wots_ret_{layer}")
-        a.op("SWAP1")  # [ret_pc, M]
-        a.push(MEM_P_SIG)
-        a.op("MLOAD")
-        a.push(sig_offset)
-        a.op("ADD")
-        a.op("SWAP1")  # [ret_pc, p, M]
-        base_expr_fn()
-        a.op("SWAP1")  # [ret_pc, p, base, M]
-        a.jump("sub_wots")
-        a.jumpdest(f"wots_ret_{layer}")
-        # Exit: [pk]
+    # --- Layer 0 WOTS: [tail, tree, lay0, leaf0, p_sig, M0] ---
+    a.push_label("wots_ret_0")
+    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, ret_pc, M0]
+    a.op("DUP3")           # p_sig
+    a.push(3186)
+    a.op("ADD")
+    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, ret_pc, p, M0]
+    a.op("DUP6")           # lay0
+    a.op("DUP6")           # leaf0
+    a.push(64)
+    a.op("SHL")
+    a.op("OR")
+    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, ret_pc, p, base, M0]
+    a.jump("sub_wots")
+    a.jumpdest("wots_ret_0")
+    # Stack: [tail, tree, lay0, leaf0, p_sig, pk0]
 
-    def call_path5(ret_lbl: str, sig_offset: int, base_expr_fn):
-        # Entry: [h0]
-        a.push_label(ret_lbl)
-        a.op("SWAP1")  # [ret_pc, h0]
-        a.push(MEM_P_SIG)
-        a.op("MLOAD")
-        a.push(sig_offset)
-        a.op("ADD")
-        a.op("SWAP1")  # [ret_pc, p, h0]
-        base_expr_fn()
-        a.op("SWAP1")  # [ret_pc, p, base, h0]
-        a.push(MEM_LEAF)
-        a.op("MLOAD")
-        a.op("SWAP1")  # [ret_pc, p, base, idx, h0]
-        a.jump("sub_path5")
-        a.jumpdest(ret_lbl)
-        # Exit: [root]
+    # --- Layer 0 Path5 (inlined): consumes lay0 & leaf0 -> [tail, tree, p_sig, M1] ---
+    a.op("SWAP3")          # [tail, tree, pk0, leaf0, p_sig, lay0]
+    a.push(2 << 96)
+    a.op("OR")
+    a.push(0x08)
+    a.op("MSTORE")         # [tail, tree, pk0, leaf0, p_sig]
+    a.op("SWAP2")          # [tail, tree, p_sig, leaf0, pk0]
+    a.op("DUP3")           # p_sig
+    a.push(3838)
+    a.op("ADD")            # [tail, tree, p_sig, leaf0, pk0, p]
+    a.op("SWAP2")          # [tail, tree, p_sig, p, pk0, leaf0]
+    a.op("SWAP1")          # [tail, tree, p_sig, p, leaf0, pk0]
+    emit_merkle_levels(a, "p5_0", "DUP3", 5, 0, const_top_idx=0)
+    a.op("SWAP1")
+    a.op("POP")            # [tail, tree, p_sig, M1]
 
-    def push_lay_leaf():
-        a.push(MEM_LAY)
-        a.op("MLOAD")
-        a.push(MEM_LEAF)
-        a.op("MLOAD")
-        a.push(64)
-        a.op("SHL")
-        a.op("OR")
-
-    def push_lay_tree():
-        a.push(MEM_LAY)
-        a.op("MLOAD")
-        a.push(2 << 96)
-        a.op("OR")
-
-    # Layer 0
-    call_wots(0, 3186, push_lay_leaf)
-    call_path5("path_ret_0", 3838, push_lay_tree)
-
-    # Layer 1
-    a.push(MEM_TREE)
-    a.op("MLOAD")
+    # --- Layer 1 setup: [tail, tree, p_sig, M1] -> [tail, tree1, p_sig, leaf1, lay1, M1] ---
+    a.op("SWAP2")          # [tail, M1, p_sig, tree]
     a.op("DUP1")
     a.push(0x1F)
-    a.op("AND")
-    a.push(MEM_LEAF)
-    a.op("MSTORE")
+    a.op("AND")            # [tail, M1, p_sig, tree, leaf1]
+    a.op("SWAP1")
     a.push(5)
-    a.op("SHR")
+    a.op("SHR")            # [tail, M1, p_sig, leaf1, tree1]
     a.op("DUP1")
-    a.push(MEM_TREE)
-    a.op("MSTORE")
     a.push(104)
     a.op("SHL")
-    a.push(MEM_TAIL)
-    a.op("MLOAD")
+    a.op("DUP6")           # tail
     a.push(1 << 168)
     a.op("OR")
+    a.op("OR")             # [tail, M1, p_sig, leaf1, tree1, lay1]
+    a.op("SWAP1")          # [tail, M1, p_sig, leaf1, lay1, tree1]
+    a.op("SWAP4")          # [tail, tree1, p_sig, leaf1, lay1, M1]
+
+    # --- Layer 1 WOTS ---
+    a.push_label("wots_ret_1")
+    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, lay1, ret_pc, M1]
+    a.op("DUP5")           # p_sig
+    a.push(3928)
+    a.op("ADD")
+    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, lay1, ret_pc, p, M1]
+    a.op("DUP4")           # lay1
+    a.op("DUP6")           # leaf1
+    a.push(64)
+    a.op("SHL")
     a.op("OR")
-    a.push(MEM_LAY)
-    a.op("MSTORE")
+    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, lay1, ret_pc, p, base, M1]
+    a.jump("sub_wots")
+    a.jumpdest("wots_ret_1")
+    # Stack: [tail, tree1, p_sig, leaf1, lay1, pk1]
 
-    call_wots(1, 3928, push_lay_leaf)
-    call_path5("path_ret_1", 4580, push_lay_tree)
+    # --- Layer 1 Path5 (inlined): consumes lay1 & leaf1 -> [tail, tree1, p_sig, M2] ---
+    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, pk1, lay1]
+    a.push(2 << 96)
+    a.op("OR")
+    a.push(0x08)
+    a.op("MSTORE")         # [tail, tree1, p_sig, leaf1, pk1]
+    a.op("DUP3")           # p_sig
+    a.push(4580)
+    a.op("ADD")            # [tail, tree1, p_sig, leaf1, pk1, p]
+    a.op("SWAP2")          # [tail, tree1, p_sig, p, pk1, leaf1]
+    a.op("SWAP1")          # [tail, tree1, p_sig, p, leaf1, pk1]
+    emit_merkle_levels(a, "p5_1", "DUP3", 5, 0, const_top_idx=0)
+    a.op("SWAP1")
+    a.op("POP")            # [tail, tree1, p_sig, M2]
 
-    # Layer 2
-    a.push(MEM_TREE)
-    a.op("MLOAD")
-    a.op("DUP1")
-    a.push(0x3FFFF)
-    a.op("AND")
-    a.push(MEM_LEAF)
-    a.op("MSTORE")
+    # --- Layer 2 setup: consumes tail & tree1 -> [p_sig, lay2, leaf2, M2] ---
+    a.op("SWAP3")          # [M2, tree1, p_sig, tail]
+    a.push(2 << 168)
+    a.op("OR")             # [M2, tree1, p_sig, tail_l2]
+    a.op("DUP3")           # tree1
     a.push(18)
     a.op("SHR")
     a.push(104)
     a.op("SHL")
-    a.push(MEM_TAIL)
-    a.op("MLOAD")
-    a.push(2 << 168)
-    a.op("OR")
-    a.op("OR")
-    a.push(MEM_LAY)
-    a.op("MSTORE")
+    a.op("OR")             # [M2, tree1, p_sig, lay2]
+    a.op("SWAP2")          # [M2, lay2, p_sig, tree1]
+    a.push(0x3FFFF)
+    a.op("AND")            # [M2, lay2, p_sig, leaf2]
+    a.op("SWAP1")          # [M2, lay2, leaf2, p_sig]
+    a.op("SWAP3")          # [p_sig, lay2, leaf2, M2]
 
-    call_wots(2, 4670, push_lay_leaf)
-    # Inlined Layer-2 Height-18 Merkle path (entry: [h0] -> prepare [p, base, idx, h0])
-    a.push(MEM_P_SIG)
-    a.op("MLOAD")
-    a.push(5322)
+    # --- Layer 2 WOTS ---
+    a.push_label("wots_ret_2")
+    a.op("SWAP1")          # [p_sig, lay2, leaf2, ret_pc, M2]
+    a.op("DUP5")           # p_sig
+    a.push(4670)
     a.op("ADD")
+    a.op("SWAP1")          # [p_sig, lay2, leaf2, ret_pc, p, M2]
+    a.op("DUP5")           # lay2
+    a.op("DUP5")           # leaf2
+    a.push(64)
+    a.op("SHL")
+    a.op("OR")
+    a.op("SWAP1")          # [p_sig, lay2, leaf2, ret_pc, p, base, M2]
+    a.jump("sub_wots")
+    a.jumpdest("wots_ret_2")
+    # Stack: [p_sig, lay2, leaf2, pk2]
+
+    # --- Layer 2 Path18 (inlined): consumes p_sig, lay2, leaf2 -> [h_root] ---
+    a.op("SWAP2")          # [p_sig, pk2, leaf2, lay2]
+    a.push(2 << 96)
+    a.op("OR")
+    a.push(0x08)
+    a.op("MSTORE")         # [p_sig, pk2, leaf2]
+    a.op("SWAP1")          # [p_sig, leaf2, pk2]
+    a.op("SWAP2")          # [pk2, leaf2, p_sig]
+    a.push(5322)
+    a.op("ADD")            # [pk2, leaf2, p]
+    a.op("SWAP2")          # [p, leaf2, pk2]
+    emit_merkle_levels(a, "p18", "DUP3", 18, 0, const_top_idx=0)
     a.op("SWAP1")
-    push_lay_tree()
-    a.op("SWAP1")
-    a.push(MEM_LEAF)
-    a.op("MLOAD")
-    a.op("SWAP1")
-    emit_inlined_path18(a)
+    a.op("POP")            # [h_root]
 
     # =========================================================================
-    # 4. Final Check & Dual-Mode Return
+    # 4. Final Check & Branchless Dual-Mode Return
     # =========================================================================
     a.push(MASK18)
     a.op("AND")
     a.push(MEM_ROOT)
     a.op("MLOAD")
     a.op("EQ")
-    a.push(MEM_PAD_BAD)
-    a.op("MLOAD")
-    a.op("ISZERO")
-    a.op("AND")
     a.op("ISZERO")
     a.jumpi("ret_fail")
 
-    a.push(MEM_IS_7913)
+    a.push(MEM_RET_OK)
     a.op("MLOAD")
-    a.jumpi("ret_ok_7913")
-    a.push(1)
-    a.push(0)
-    a.op("MSTORE")
-    a.push(32)
-    a.push(0)
-    a.op("RETURN")
-
-    a.jumpdest("ret_ok_7913")
-    a.push(ERC7913_OK)
     a.push(0)
     a.op("MSTORE")
     a.push(32)
@@ -964,8 +662,11 @@ def build_runtime() -> bytes:
     a.op("RETURN")
 
     a.jumpdest("ret_fail")
-    a.push(MEM_IS_7913)
+    # MEM_RET_OK is `1` for ILeanSphincs (`>> 224 == 0`) and `ERC7913_OK` for ERC-7913 (`>> 224 != 0`)!
+    a.push(MEM_RET_OK)
     a.op("MLOAD")
+    a.push(224)
+    a.op("SHR")
     a.jumpi("ret_fail_7913")
     a.push(0)
     a.push(0)
@@ -988,13 +689,10 @@ def build_runtime() -> bytes:
     a.op("REVERT")
 
     # =========================================================================
-    # Subroutines: sub_path5 & sub_wots (36 inlined 16-byte-stride chains!)
+    # Subroutine: sub_wots (36 inlined 16-byte-stride chains with direct SHR/AND!)
     # =========================================================================
-    a.jumpdest("sub_path5")
-    emit_path5(a)
-
     a.jumpdest("sub_wots")
-    # Stack: [ret_pc, p, base, M]
+    # Stack: [..., ret_pc, p, base, M]
     a.op("DUP2")
     a.push(7 << 96)
     a.op("OR")
@@ -1008,7 +706,7 @@ def build_runtime() -> bytes:
     a.op("MSTORE")
     a.push(0x3E)
     a.push(0)
-    a.op("KECCAK256")  # [ret_pc, p, base, digits]
+    a.op("KECCAK256")  # [..., ret_pc, p, base, digits]
 
     a.op("SWAP1")
     a.op("DUP1")
@@ -1017,12 +715,12 @@ def build_runtime() -> bytes:
     a.push(0x68)
     a.op("MSTORE")
     a.push(0x08)
-    a.op("MSTORE")     # [ret_pc, p, digits] (note: byte 0x23 is 0!)
+    a.op("MSTORE")     # [..., ret_pc, p, digits] (note: byte 0x23 is 0!)
 
-    # SWAR digit-sum == 340 check
-    a.op("DUP1")
+    # Shift digits >> 112 ONCE into d112 (144 bits = 36 nibbles) and run SWAR digit-sum == 340 check
     a.push(112)
-    a.op("SHR")
+    a.op("SHR")        # [..., ret_pc, p, d112]
+    a.op("DUP1")
     a.op("DUP1")
     a.push(SWAR_MASK_NIB)
     a.op("AND")
@@ -1041,25 +739,26 @@ def build_runtime() -> bytes:
     a.push(SWAR_MASK_BYTE)
     a.op("AND")
     a.op("ADD")
-    a.push(SWAR_MUL_9)
+    a.push(SWAR_MUL_9_SHL112)
     a.op("MUL")
-    a.push(128)
+    a.push(240)
     a.op("SHR")
-    a.push(0xFFFF)
-    a.op("AND")
     a.push(340)
     a.op("EQ")
     a.op("ISZERO")
     a.jumpi("ret_fail")
 
     # 36 inlined computed-JUMP fallthrough WOTS+C chains with EXACT 16-byte stride!
-    # Padding uses PUSH2 (3 gas, identical to PUSH1!) so zero extra runtime gas per step,
-    # while eliminating SHR(4) and MUL(13) from even chains (`byte_k & 0xF0`!) and MUL(13) from odd chains (`<< 4`)!
+    # step == 0 uses PUSH0 (2 gas) + PUSH3 0x000027 (3 gas) to save 1 gas while keeping exact 16B stride.
     def emit_inlined_chain_body_16(chain_idx: int):
         for step in range(15):
             a.jumpdest(f"c{chain_idx}_s{step}")  # 1B
-            a.push_exact(1, step)                # 2B (3 gas)
-            a.push_exact(2, 0x27)                # 3B (3 gas)
+            if step == 0:
+                a.op("PUSH0")                    # 1B (2 gas)
+                a.push_exact(3, 0x27)            # 4B (3 gas)
+            else:
+                a.push_exact(1, step)            # 2B (3 gas)
+                a.push_exact(2, 0x27)            # 3B (3 gas)
             a.op("MSTORE8")                      # 1B (3 gas)
             a.push_exact(2, 0x28)                # 3B (3 gas)
             a.op("MSTORE")                       # 1B (3 gas)
@@ -1070,53 +769,42 @@ def build_runtime() -> bytes:
         a.push(0x88 + 18 * chain_idx)
         a.op("MSTORE")
 
-    for k in range(18):
-        # Stack: [ret_pc, p, digits]
-        is_last_pair = (k == 17)
-        if not is_last_pair:
-            a.op("DUP1")
-        a.push(k)
-        a.op("BYTE")  # [ret_pc, p, (digits,) byte_k]
-        p_dup_wots = "DUP2" if is_last_pair else "DUP3"
-
-        # Even chain i = 2*k (keeps byte_k on stack)
-        i_even = 2 * k
-        if i_even != 0:  # byte 0x23 is already 0 for chain 0!
-            a.push(i_even)
+    # Direct nibble extraction from d112 (no BYTE(k), no odd-chain SHL on chains 0..34!):
+    # Nibble i (0..35) sits at bits (140 - 4*i)..(143 - 4*i) of d112.
+    # Shifting right by (136 - 4*i) and masking with 0xF0 directly yields `16 * d_i`!
+    # Chain 34 needs NO shift (`d112 & 0xF0`), and Chain 35 consumes `d112` via `(d112 << 4) & 0xF0`.
+    for i in range(36):
+        # Stack: [..., ret_pc, p, d112]
+        if i != 0:  # byte 0x23 is already 0 for chain 0!
+            a.push(i)
             a.push(0x23)
             a.op("MSTORE8")
-        a.op(p_dup_wots)  # p
-        a.push(4 + 18 * i_even)
+        a.op("DUP2")          # p
+        a.push(4 + 18 * i)
         a.op("ADD")
-        a.op("CALLDATALOAD")  # [..., byte_k, v]
-        a.op("DUP2")          # byte_k
-        a.push(0xF0)
-        a.op("AND")           # (d_even << 4) == 16 * d_even!
-        a.push_label(f"c{i_even}_s0")
-        a.op("ADD")
-        a.op("JUMP")
-        emit_inlined_chain_body_16(i_even)
-
-        # Odd chain i = 2*k + 1 (consumes byte_k!)
-        i_odd = 2 * k + 1
-        a.push(i_odd)
-        a.push(0x23)
-        a.op("MSTORE8")
-        a.op(p_dup_wots)  # p
-        a.push(4 + 18 * i_odd)
-        a.op("ADD")
-        a.op("CALLDATALOAD")  # [..., byte_k, v]
-        a.op("SWAP1")         # [..., v, byte_k]
-        a.push(0x0F)
-        a.op("AND")           # d_odd
-        a.push(4)
-        a.op("SHL")           # 16 * d_odd
-        a.push_label(f"c{i_odd}_s0")
+        a.op("CALLDATALOAD")  # [..., ret_pc, p, d112, v]
+        if i < 34:
+            a.op("DUP2")      # d112
+            a.push(136 - 4 * i)
+            a.op("SHR")
+            a.push(0xF0)
+            a.op("AND")
+        elif i == 34:
+            a.op("DUP2")      # d112 (nibble 34 is already at bits 4..7!)
+            a.push(0xF0)
+            a.op("AND")
+        else:
+            a.op("SWAP1")     # [..., ret_pc, p, v, d112] (consumes d112!)
+            a.push(4)
+            a.op("SHL")
+            a.push(0xF0)
+            a.op("AND")
+        a.push_label(f"c{i}_s0")
         a.op("ADD")
         a.op("JUMP")
-        emit_inlined_chain_body_16(i_odd)
+        emit_inlined_chain_body_16(i)
 
-    # Stack: [ret_pc, p] (digits already consumed on k == 17!) -> pop p, return keccak256(0x60, 688)
+    # Stack: [..., ret_pc, p] -> pop p, return keccak256(0x60, 688)
     a.op("POP")
     a.push(688)
     a.push(0x60)
