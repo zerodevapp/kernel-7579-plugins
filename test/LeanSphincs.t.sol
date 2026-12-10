@@ -2,10 +2,10 @@
 pragma solidity ^0.8.24;
 
 import {Test, console2} from "forge-std/Test.sol";
-import {LeanSphincs} from "src/utils/LeanSphincs.sol";
+import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 
-/// @notice Verification tests for Ethereum's finalized leanSPHINCS verifier (`src/utils/LeanSphincs.sol`,
-/// verbatim from `ethereum/lean-sphincs` commit `164608f`, `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`).
+/// @notice Verification tests for Ethereum's finalized leanSPHINCS verifier (`lean-sphincs/LeanSphincs.sol`,
+/// imported via Soldeer from `ethereum/lean-sphincs` commit `164608f`, `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`).
 contract LeanSphincsTest is Test {
     string private constant UPSTREAM_VEC = "test/fixtures/lean_sphincs_upstream_key0_0.hex";
 

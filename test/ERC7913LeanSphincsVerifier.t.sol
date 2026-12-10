@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {Test, console2} from "forge-std/Test.sol";
 import {IERC7913SignatureVerifier} from "openzeppelin-contracts/contracts/interfaces/IERC7913.sol";
 import {ILeanSphincs} from "src/interfaces/ILeanSphincs.sol";
-import {LeanSphincs} from "src/utils/LeanSphincs.sol";
+import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {ERC7913LeanSphincsVerifier} from "src/utils/ERC7913LeanSphincsVerifier.sol";
 
 contract RevertingLeanSphincs is ILeanSphincs {

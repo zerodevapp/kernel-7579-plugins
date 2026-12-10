@@ -17,13 +17,17 @@ optimizer_runs = 1_000_000
 via_ir = true
 
 [[profile.default.compilation_restrictions]]
-paths = "src/utils/{LeanSphincs,ERC7913LeanSphincsVerifier}.sol"
+paths = "{dependencies/lean-sphincs-0.1.0-164608f/evm/src/LeanSphincs.sol,src/utils/ERC7913LeanSphincsVerifier.sol}"
 optimizer_runs = 1_000_000
+
+[soldeer]
+remappings_generate = false
 
 [dependencies]
 eth-infinitism-account-abstraction = "0.9.0"
 solady = "0.1.26"
 forge-std = "1.16.2"
 "@openzeppelin-contracts" = "5.7.0"
+lean-sphincs = { version = "0.1.0-164608f", git = "https://github.com/ethereum/lean-sphincs.git", rev = "164608fbb6652e77625b1d024ab85a8c738d808e" }
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options

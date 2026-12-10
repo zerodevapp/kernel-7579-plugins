@@ -1,3 +1,5 @@
+version = 2
+
 [[dependencies]]
 name = "@openzeppelin-contracts"
 version = "5.7.0"
@@ -18,6 +20,12 @@ version = "1.16.2"
 url = "https://soldeer-revisions.s3.amazonaws.com/forge-std/1_16_2_03-07-2026_07:37:45_forge-std-1.16.zip"
 checksum = "405dccc9d60d753f6abc412b4adf0359f4390f65dbadbbb277a12b4946ed8969"
 integrity = "5fb4325b60d7d4194bd0481e2f94398cf1d9c6561dd12a66fb2748ef4a68205f"
+
+[[dependencies]]
+name = "lean-sphincs"
+version = "0.1.0-164608f"
+git = "https://github.com/ethereum/lean-sphincs.git"
+rev = "164608fbb6652e77625b1d024ab85a8c738d808e"
 
 [[dependencies]]
 name = "solady"

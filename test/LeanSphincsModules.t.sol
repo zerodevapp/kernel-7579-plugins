@@ -7,7 +7,7 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {ILeanSphincs} from "src/interfaces/ILeanSphincs.sol";
 import {ILeanSphincsAggregateVerifier} from "src/interfaces/ILeanSphincsAggregateVerifier.sol";
-import {LeanSphincs} from "src/utils/LeanSphincs.sol";
+import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {LeanSphincsEncoding as Encoding} from "src/utils/LeanSphincsEncoding.sol";
 import {LeanSphincsModule} from "src/base/LeanSphincsModule.sol";
 import {LeanSphincsValidator} from "src/validators/LeanSphincsValidator.sol";

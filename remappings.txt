@@ -5,3 +5,4 @@ forge-std/=dependencies/forge-std-1.16.2/src/
 solady/=dependencies/solady-0.1.26/src/
 halmos-cheatcodes/=dependencies/halmos-cheatcodes/src/
 kontrol-cheatcodes/=dependencies/kontrol-cheatcodes/src/
+lean-sphincs/=dependencies/lean-sphincs-0.1.0-164608f/evm/src/
