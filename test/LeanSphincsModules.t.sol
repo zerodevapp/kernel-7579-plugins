@@ -23,16 +23,16 @@ contract MockAggregateVerifier is ILeanSphincsAggregateVerifier {
     }
 
     function verifyAggregate(bytes calldata claims, bytes calldata) external view returns (bool) {
-        return accept && claims.length > 0 && claims.length % 68 == 0;
+        return accept && claims.length > 0 && claims.length % 72 == 0;
     }
 }
 
 contract LeanSphincsModulesTest is Test {
     string private constant FIXTURE = "test/fixtures/lean_sphincs_modules.bin";
-    uint256 private constant SIG_SIZE = 5646;
+    uint256 private constant SIG_SIZE = 6772;
 
-    bytes private constant PK1 = hex"afab9b56e6b60e0bd022251a539abb0431a1934cca1352a970f81f21710b59e0f69046a7";
-    bytes private constant PK2 = hex"028fd1ad4e6b45db9c362a1c9289949ac06dab771c8775d1b7e3f9b069be4d334c9a5842";
+    bytes private constant PK1 = hex"26d5c51aef56153068ec03cbadb0a15cdaabdc3b0471a79cbdfd57ff8bc4d1e40780b82f7c05314f";
+    bytes private constant PK2 = hex"aa3ddf1af92125d22ca4c88af2520235d5a64f73f4ed6091af7fb663b7337b3e3fdfc6676b9a8c03";
     bytes32 private constant USER_OP_HASH_1 = keccak256("lean-sphincs-module-userop-1");
     bytes32 private constant MSG_HASH_1 = keccak256("lean-sphincs-module-1271-1");
     address private constant ACCOUNT_1 = address(0xA11CE);
@@ -83,21 +83,21 @@ contract LeanSphincsModulesTest is Test {
         });
     }
 
-    function decodeEnvelope(bytes calldata data) external pure returns (uint8, bytes32, bytes4) {
+    function decodeEnvelope(bytes calldata data) external pure returns (uint8, bytes32, bytes8) {
         return Encoding.decode(data);
     }
 
     function test_encodingCanonicalLengthsAndProfile() public view {
-        // Direct (0) and Original (1) require 40 + 5646 = 5686 bytes; Compact (2) requires 40 bytes.
-        (uint8 m0, bytes32 w0, bytes4 t0) = this.decodeEnvelope(_envelope(Encoding.DIRECT, PK1, new bytes(SIG_SIZE)));
+        // Direct (0) and Original (1) require 44 + 6772 = 6816 bytes; Compact (2) requires 44 bytes.
+        (uint8 m0, bytes32 w0, bytes8 t0) = this.decodeEnvelope(_envelope(Encoding.DIRECT, PK1, new bytes(SIG_SIZE)));
         assertEq(m0, Encoding.DIRECT);
         assertEq(Encoding.packPublicKey(w0, t0), PK1);
 
-        (uint8 m1, bytes32 w1, bytes4 t1) = this.decodeEnvelope(_envelope(Encoding.ORIGINAL, PK1, new bytes(SIG_SIZE)));
+        (uint8 m1, bytes32 w1, bytes8 t1) = this.decodeEnvelope(_envelope(Encoding.ORIGINAL, PK1, new bytes(SIG_SIZE)));
         assertEq(m1, Encoding.ORIGINAL);
         assertEq(Encoding.packPublicKey(w1, t1), PK1);
 
-        (uint8 m2, bytes32 w2, bytes4 t2) = this.decodeEnvelope(_envelope(Encoding.COMPACT, PK1, ""));
+        (uint8 m2, bytes32 w2, bytes8 t2) = this.decodeEnvelope(_envelope(Encoding.COMPACT, PK1, ""));
         assertEq(m2, Encoding.COMPACT);
         assertEq(Encoding.packPublicKey(w2, t2), PK1);
 
@@ -242,14 +242,14 @@ contract LeanSphincsModulesTest is Test {
                 ops[i] = _op(ACCOUNT_1, n - i, _envelope(Encoding.COMPACT, pk, ""));
             }
             bytes memory claims = aggregator.claimsFor(ops);
-            assertEq(claims.length, 68 * n);
+            assertEq(claims.length, 72 * n);
 
-            // Verify strict lexicographic ordering over (pk(36), digest(32))
+            // Verify strict lexicographic ordering over (pk(40), digest(32))
             bytes memory prev;
             for (uint256 i; i < n; ++i) {
-                bytes memory cur = new bytes(68);
-                for (uint256 j; j < 68; ++j) {
-                    cur[j] = claims[i * 68 + j];
+                bytes memory cur = new bytes(72);
+                for (uint256 j; j < 72; ++j) {
+                    cur[j] = claims[i * 72 + j];
                 }
                 if (i != 0) {
                     assertTrue(_bytesLess(prev, cur), "claims must be strictly sorted");

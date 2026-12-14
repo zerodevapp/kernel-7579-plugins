@@ -23,9 +23,9 @@ integrity = "5fb4325b60d7d4194bd0481e2f94398cf1d9c6561dd12a66fb2748ef4a68205f"
 
 [[dependencies]]
 name = "lean-sphincs"
-version = "0.1.0-164608f"
+version = "0.1.0-b8baf1b"
 git = "https://github.com/ethereum/lean-sphincs.git"
-rev = "164608fbb6652e77625b1d024ab85a8c738d808e"
+rev = "b8baf1bfaf5037632236cad4cb3479dfc36985fb"
 
 [[dependencies]]
 name = "solady"

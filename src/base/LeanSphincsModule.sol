@@ -6,14 +6,14 @@ import {ILeanSphincs} from "../interfaces/ILeanSphincs.sol";
 import {LeanSphincsEncoding as Encoding} from "../utils/LeanSphincsEncoding.sol";
 
 /// @notice Shared base for ERC-7579 leanSPHINCS modules (`LeanSphincsValidator` and `LeanSphincsSigner`)
-/// targeting Ethereum's finalized 36-byte public key / 5,646-byte signature specification.
+/// targeting Ethereum's finalized 40-byte public key / 6,772-byte signature specification (`leanSPHINCS:160-v1`).
 abstract contract LeanSphincsModule {
     /// @dev 2-slot ERC-7562-associated key storage:
-    /// - Slot +0: `pkWord0` (bytes 0..31 of 36-byte `P(18) || root(18)`)
-    /// - Slot +1 (packed): `pkTail` (bytes 32..35, bits 0..31) + `installed` flag (bits 32..39)
+    /// - Slot +0: `pkWord0` (bytes 0..31 of 40-byte `P(20) || root(20)`)
+    /// - Slot +1 (packed): `pkTail` (bytes 32..39, bits 0..63) + `installed` flag (bits 64..71)
     struct KeySlot {
         bytes32 pkWord0;
-        bytes4 pkTail;
+        bytes8 pkTail;
         bool installed;
     }
 
@@ -40,7 +40,7 @@ abstract contract LeanSphincsModule {
     function _install(KeySlot storage slot, bytes4 permission, bytes calldata key) internal {
         if (slot.installed) revert KeyAlreadyInstalled();
         if (key.length != Encoding.PUBLIC_KEY_SIZE) revert InvalidKeyData();
-        (bytes32 w0, bytes4 tail) = Encoding.parsePublicKey(key);
+        (bytes32 w0, bytes8 tail) = Encoding.parsePublicKey(key);
         slot.pkWord0 = w0;
         slot.pkTail = tail;
         slot.installed = true;
@@ -53,9 +53,9 @@ abstract contract LeanSphincsModule {
         if (expected.length != Encoding.PUBLIC_KEY_SIZE || replacement.length != Encoding.PUBLIC_KEY_SIZE) {
             revert InvalidKeyData();
         }
-        (bytes32 expW0, bytes4 expTail) = Encoding.parsePublicKey(expected);
+        (bytes32 expW0, bytes8 expTail) = Encoding.parsePublicKey(expected);
         if (!slot.installed || slot.pkWord0 != expW0 || slot.pkTail != expTail) revert UnexpectedKey();
-        (bytes32 newW0, bytes4 newTail) = Encoding.parsePublicKey(replacement);
+        (bytes32 newW0, bytes8 newTail) = Encoding.parsePublicKey(replacement);
         slot.pkWord0 = newW0;
         slot.pkTail = newTail;
         emit KeyReplaced(msg.sender, permission, expected, replacement);
@@ -65,7 +65,7 @@ abstract contract LeanSphincsModule {
         if (!slot.installed) revert UnexpectedKey();
         bytes memory oldKey = Encoding.packPublicKey(slot.pkWord0, slot.pkTail);
         slot.pkWord0 = bytes32(0);
-        slot.pkTail = bytes4(0);
+        slot.pkTail = bytes8(0);
         slot.installed = false;
         emit KeyRemoved(msg.sender, permission, oldKey);
     }
@@ -82,17 +82,17 @@ abstract contract LeanSphincsModule {
     {
         if (msg.sender != op.sender) return 1;
 
-        (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(op.signature);
+        (uint8 mode, bytes32 pkWord0, bytes8 pkTail) = Encoding.decode(op.signature);
         if (mode == Encoding.INVALID) return 1;
 
-        // Single SLOAD of Slot +0 (`pkWord0`) and single SLOAD of Slot +1 (`pkTail` | `installed << 32`).
+        // Single SLOAD of Slot +0 (`pkWord0`) and single SLOAD of Slot +1 (`pkTail` | `installed << 64`).
         bytes32 storedW0;
         uint256 slot1;
         assembly ("memory-safe") {
             storedW0 := sload(slot.slot)
             slot1 := sload(add(slot.slot, 1))
         }
-        if (((slot1 >> 32) & 1) == 0 || pkWord0 != storedW0 || pkTail != bytes4(uint32(slot1))) return 1;
+        if (((slot1 >> 64) & 1) == 0 || pkWord0 != storedW0 || pkTail != bytes8(uint64(slot1))) return 1;
 
         uint8 nonceMode = uint8(op.nonce >> 248);
         if (mode == Encoding.DIRECT) {
@@ -112,7 +112,7 @@ abstract contract LeanSphincsModule {
         view
         returns (bytes4)
     {
-        (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(signature);
+        (uint8 mode, bytes32 pkWord0, bytes8 pkTail) = Encoding.decode(signature);
         if (mode != Encoding.DIRECT) return 0xffffffff;
 
         bytes32 storedW0;
@@ -122,7 +122,7 @@ abstract contract LeanSphincsModule {
             slot1 := sload(add(slot.slot, 1))
         }
         if (
-            ((slot1 >> 32) & 1) != 0 && pkWord0 == storedW0 && pkTail == bytes4(uint32(slot1))
+            ((slot1 >> 64) & 1) != 0 && pkWord0 == storedW0 && pkTail == bytes8(uint64(slot1))
                 && _verifyDirect(
                     pkWord0, pkTail, Encoding.kernelDigest(msg.sender, hash), signature[Encoding.HEADER_SIZE:]
                 )
@@ -133,7 +133,7 @@ abstract contract LeanSphincsModule {
     }
 
     /// @dev Single-copy `staticcall` to `ILeanSphincs.verify(P, root, digest, bytes32(0), sig)`.
-    function _verifyDirect(bytes32 pkWord0, bytes4 pkTail, bytes32 digest, bytes calldata sig)
+    function _verifyDirect(bytes32 pkWord0, bytes8 pkTail, bytes32 digest, bytes calldata sig)
         internal
         view
         returns (bool valid)
@@ -150,11 +150,11 @@ abstract contract LeanSphincsModule {
             mstore(add(ptr, 0x44), digest)
             mstore(add(ptr, 0x64), 0)
             mstore(add(ptr, 0x84), 0xa0)
-            mstore(add(ptr, 0xa4), 5646)
-            mstore(add(ptr, 0x16c4), 0)
-            calldatacopy(add(ptr, 0xc4), sig.offset, 5646)
+            mstore(add(ptr, 0xa4), 6772)
+            mstore(add(ptr, 0x1b24), 0)
+            calldatacopy(add(ptr, 0xc4), sig.offset, 6772)
 
-            let ok := staticcall(gas(), target, ptr, 0x16e4, 0x00, 0x20)
+            let ok := staticcall(gas(), target, ptr, 0x1b44, 0x00, 0x20)
             valid := and(and(ok, iszero(lt(returndatasize(), 0x20))), eq(mload(0x00), 1))
         }
     }

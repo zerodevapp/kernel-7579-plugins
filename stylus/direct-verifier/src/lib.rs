@@ -1,32 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Zero-dependency, zero-allocation, zero-copy `no_std` Arbitrum Stylus (WASM) verifier for Ethereum's
-//! finalized leanSPHINCS specification (`ethereum/lean-sphincs` commit `164608f`:
-//! `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`, 36-byte public key, 5,646-byte signature).
+//! finalized leanSPHINCS specification (`ethereum/lean-sphincs` commit `b8baf1b`:
+//! `leanSPHINCS:160-v1`, n=20, h=20+5+5, FORS 17x10, WOTS+C v=40,w=16,T=375, 40-byte public key, 6,772-byte signature).
 //!
 //! Natively implements BOTH selectors with zero ABI framework overhead:
 //!   - `ILeanSphincs.verify(bytes32 P, bytes32 root, bytes32 m0, bytes32 m1, bytes calldata sig) -> bool` (`0xf2fd7e98`)
 //!   - `IERC7913SignatureVerifier.verify(bytes calldata key, bytes32 hash, bytes calldata sig) -> bytes4` (`0x024ad318`)
-//!
-//! Optimization highlights:
-//!   - Zero-copy in-place `native_keccak256` in WOTS chains (`buf[0..58] -> buf[40..72]`),
-//!     FORS trees (`buf[0..76] -> buf[40/58]` directly into next level's left/right slot, final
-//!     level directly into `fors_pk_in`), and hypertree Merkle paths (`buf[0..76] -> buf[40/58]`).
-//!   - Unaligned 3-op `u64 + u64 + u16` 18-byte copies and unchecked indexing after upfront
-//!     `sig.len() == 5646` check (zero panic branches in hot loops).
-//!   - Direct byte writes for ADRS height/chain/step fields.
 #![cfg_attr(target_arch = "wasm32", no_std, no_main)]
 
-const N: usize = 18;
-const PK_SIZE: usize = 36;
-const SIG_SIZE: usize = 5646;
+const N: usize = 20;
+const PK_SIZE: usize = 40;
+const SIG_SIZE: usize = 6772;
 #[cfg(target_arch = "wasm32")]
-const MAX_CALLDATA: usize = 6144;
+const MAX_CALLDATA: usize = 7168;
 
 const SEL_LEAN_SPHINCS: [u8; 4] = [0xf2, 0xfd, 0x7e, 0x98];
 const SEL_ERC7913: [u8; 4] = [0x02, 0x4a, 0xd3, 0x18];
 const ERC7913_FAIL: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
-const CONTEXT_PREFIX: &[u8; 42] = b"\x00\x28leanSPHINCS:n18:h5.5.18:k16a10w16v36T340";
+const CONTEXT_PREFIX: &[u8; 20] = b"\x00\x12leanSPHINCS:160-v1";
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "vm_hooks")]
@@ -79,18 +71,18 @@ pub extern "C" fn user_entrypoint(len: usize) -> usize {
 }
 
 // =============================================================================
-// Fast Unaligned 18-byte Copy & In-Place Keccak-256
+// Fast Unaligned 20-byte Copy & In-Place Keccak-256
 // =============================================================================
 
 #[inline(always)]
-unsafe fn copy18(dst: *mut u8, src: *const u8) {
+unsafe fn copy20(dst: *mut u8, src: *const u8) {
     unsafe {
         let w0 = (src as *const u64).read_unaligned();
         let w1 = (src.add(8) as *const u64).read_unaligned();
-        let w2 = (src.add(16) as *const u16).read_unaligned();
+        let w2 = (src.add(16) as *const u32).read_unaligned();
         (dst as *mut u64).write_unaligned(w0);
         (dst.add(8) as *mut u64).write_unaligned(w1);
-        (dst.add(16) as *mut u16).write_unaligned(w2);
+        (dst.add(16) as *mut u32).write_unaligned(w2);
     }
 }
 
@@ -308,61 +300,57 @@ unsafe fn keccak256_into(src: *const u8, len: usize, dst: *mut u8) {
 }
 
 // =============================================================================
-// Finalized leanSPHINCS:n18:h5.5.18:k16a10w16v36T340 Verifier (Zero-Copy)
+// Finalized leanSPHINCS:160-v1 (n=20, h=20+5+5, FORS 17x10, WOTS+C v=40,w=16,T=375)
 // =============================================================================
 
 #[inline(always)]
 unsafe fn set_adrs_header(buf: *mut u8, layer: u8, tree: u64, typ: u8, leaf: u32) {
     unsafe {
-        *buf.add(18) = layer;
-        (buf.add(19) as *mut u64).write_unaligned(tree.to_be());
-        *buf.add(27) = typ;
-        (buf.add(28) as *mut u32).write_unaligned(leaf.to_be());
-        (buf.add(32) as *mut u64).write_unaligned(0u64);
+        *buf.add(20) = layer;
+        (buf.add(21) as *mut u64).write_unaligned(tree.to_be());
+        *buf.add(29) = typ;
+        (buf.add(30) as *mut u32).write_unaligned(leaf.to_be());
+        (buf.add(34) as *mut u64).write_unaligned(0u64);
     }
 }
 
 /// Zero-copy FORS tree verification: hashes directly into the next level's left/right slot
-/// (`buf[40]` or `buf[58]`) and writes the final root directly into `root_dst[0..32]`!
+/// (`buf[42]` or `buf[62]`) and writes the final root directly into `root_dst[0..32]`!
 #[inline(always)]
 unsafe fn verify_fors_tree(buf: *mut u8, mut t: u32, slice: *const u8, root_dst: *mut u8) {
     unsafe {
-        // Level 0: ADRS height=0, index=t (t < 16384 -> fits in low 16 bits buf[38..40])
-        *buf.add(35) = 0;
-        *buf.add(38) = (t >> 8) as u8;
-        *buf.add(39) = t as u8;
-        copy18(buf.add(40), slice);
-        let mut dst_off = if (t & 1) == 0 { 40usize } else { 58usize };
-        keccak256_into(buf, 58, buf.add(dst_off));
+        // Level 0: ADRS height=0, index=t (t < 17408 -> fits in low 16 bits buf[40..42])
+        *buf.add(37) = 0;
+        *buf.add(40) = (t >> 8) as u8;
+        *buf.add(41) = t as u8;
+        copy20(buf.add(42), slice);
+        let mut dst_off = if (t & 1) == 0 { 42usize } else { 62usize };
+        keccak256_into(buf, 62, buf.add(dst_off));
 
         // Levels 1..9
         for lvl in 1u32..10u32 {
-            let sib_off = if dst_off == 40 { 58usize } else { 40usize };
-            copy18(buf.add(sib_off), slice.add((lvl as usize) * N));
+            let sib_off = if dst_off == 42 { 62usize } else { 42usize };
+            copy20(buf.add(sib_off), slice.add((lvl as usize) * N));
             t >>= 1;
-            *buf.add(35) = lvl as u8;
-            *buf.add(38) = (t >> 8) as u8;
-            *buf.add(39) = t as u8;
-            dst_off = if (t & 1) == 0 { 40usize } else { 58usize };
-            keccak256_into(buf, 76, buf.add(dst_off));
+            *buf.add(37) = lvl as u8;
+            *buf.add(40) = (t >> 8) as u8;
+            *buf.add(41) = t as u8;
+            dst_off = if (t & 1) == 0 { 42usize } else { 62usize };
+            keccak256_into(buf, 82, buf.add(dst_off));
         }
 
         // Level 10: write 32-byte keccak directly into `fors_pk_in` at `root_dst`!
-        let sib_off = if dst_off == 40 { 58usize } else { 40usize };
-        copy18(buf.add(sib_off), slice.add(10 * N));
+        let sib_off = if dst_off == 42 { 62usize } else { 42usize };
+        copy20(buf.add(sib_off), slice.add(10 * N));
         t >>= 1;
-        *buf.add(35) = 10;
-        *buf.add(38) = 0;
-        *buf.add(39) = t as u8;
-        keccak256_into(buf, 76, root_dst);
+        *buf.add(37) = 10;
+        *buf.add(40) = 0;
+        *buf.add(41) = t as u8;
+        keccak256_into(buf, 82, root_dst);
     }
 }
 
-/// Zero-copy WOTS+C verification:
-/// - `msg` sits at `msg_ptr` (18 bytes).
-/// - Runs all 36 chains in-place inside `buf[0..72]` (`keccak(buf[0..58]) -> buf[40..72]`),
-///   zero copies per chain step!
-/// - Writes the resulting 32-byte WOTS public key hash directly into `pk_dst[0..32]`.
+/// Zero-copy WOTS+C verification (40 chains, T=375):
 #[inline(never)]
 unsafe fn verify_wots(
     buf: *mut u8,
@@ -376,61 +364,60 @@ unsafe fn verify_wots(
 ) -> bool {
     unsafe {
         set_adrs_header(buf, layer, tree, 7, leaf);
-        copy18(buf.add(40), msg_ptr);
-        (buf.add(58) as *mut u32).write_unaligned((wots_sig as *const u32).read_unaligned());
+        copy20(buf.add(42), msg_ptr);
+        (buf.add(62) as *mut u32).write_unaligned((wots_sig as *const u32).read_unaligned());
         let mut digits = [0u8; 32];
-        keccak256_into(buf, 62, digits.as_mut_ptr());
+        keccak256_into(buf, 66, digits.as_mut_ptr());
 
-        // Check sum of 36 nibbles (18 bytes) == 340
+        // Check sum of 40 nibbles (20 bytes) == 375
         let mut sum = 0u32;
         let mut k = 0usize;
-        while k < 18 {
+        while k < 20 {
             let b = *digits.as_ptr().add(k);
             sum += ((b >> 4) as u32) + ((b & 0x0f) as u32);
             k += 1;
         }
-        if sum != 340 {
+        if sum != 375 {
             return false;
         }
 
         set_adrs_header(pk_buf, layer, tree, 1, leaf);
 
-        // Reuse `buf` (`P` already at 0..18, layer/tree/leaf already set; switch type 7 -> 0)
-        *buf.add(27) = 0;
-        (buf.add(32) as *mut u64).write_unaligned(0u64);
+        // Reuse `buf` (`P` already at 0..20, layer/tree/leaf already set; switch type 7 -> 0)
+        *buf.add(29) = 0;
+        (buf.add(34) as *mut u64).write_unaligned(0u64);
 
         let mut i = 0usize;
         let mut sig_p = wots_sig.add(4);
-        let mut pk_p = pk_buf.add(40);
-        while i < 36 {
+        let mut pk_p = pk_buf.add(42);
+        while i < 40 {
             let byte = *digits.as_ptr().add(i >> 1);
             let d = if (i & 1) == 0 { byte >> 4 } else { byte & 0x0f };
             if d == 15 {
-                copy18(pk_p, sig_p);
+                copy20(pk_p, sig_p);
             } else {
-                copy18(buf.add(40), sig_p);
-                *buf.add(35) = i as u8;
+                copy20(buf.add(42), sig_p);
+                *buf.add(37) = i as u8;
                 let mut step = d;
                 while step < 15 {
-                    *buf.add(39) = step;
-                    keccak256_into(buf, 58, buf.add(40));
+                    *buf.add(41) = step;
+                    keccak256_into(buf, 62, buf.add(42));
                     step += 1;
                 }
-                copy18(pk_p, buf.add(40));
+                copy20(pk_p, buf.add(42));
             }
             sig_p = sig_p.add(N);
             pk_p = pk_p.add(N);
             i += 1;
         }
 
-        keccak256_into(pk_buf, 40 + 36 * N, pk_dst);
+        keccak256_into(pk_buf, 42 + 40 * N, pk_dst);
         true
     }
 }
 
 /// Zero-copy Merkle path verification:
-/// Expects `h0` ALREADY written at `buf[40]` (if `idx & 1 == 0`) or `buf[58]` (if `idx & 1 == 1`).
-/// Writes the final 32-byte root directly into `root_dst[0..32]`.
+/// Expects `h0` ALREADY written at `buf[42]` (if `idx & 1 == 0`) or `buf[62]` (if `idx & 1 == 1`).
 #[inline(always)]
 unsafe fn verify_merkle_path(
     buf: *mut u8,
@@ -443,29 +430,29 @@ unsafe fn verify_merkle_path(
 ) {
     unsafe {
         set_adrs_header(buf, layer, tree, 2, 0);
-        let mut dst_off = if (idx & 1) == 0 { 40usize } else { 58usize };
+        let mut dst_off = if (idx & 1) == 0 { 42usize } else { 62usize };
         let mut lvl = 1u32;
         while lvl < height {
-            let sib_off = if dst_off == 40 { 58usize } else { 40usize };
-            copy18(buf.add(sib_off), path.add(((lvl - 1) as usize) * N));
+            let sib_off = if dst_off == 42 { 62usize } else { 42usize };
+            copy20(buf.add(sib_off), path.add(((lvl - 1) as usize) * N));
             idx >>= 1;
-            *buf.add(35) = lvl as u8;
-            (buf.add(36) as *mut u32).write_unaligned(idx.to_be());
-            dst_off = if (idx & 1) == 0 { 40usize } else { 58usize };
-            keccak256_into(buf, 76, buf.add(dst_off));
+            *buf.add(37) = lvl as u8;
+            (buf.add(38) as *mut u32).write_unaligned(idx.to_be());
+            dst_off = if (idx & 1) == 0 { 42usize } else { 62usize };
+            keccak256_into(buf, 82, buf.add(dst_off));
             lvl += 1;
         }
         // Final level `height` (`idx >> 1 == 0`)
-        let sib_off = if dst_off == 40 { 58usize } else { 40usize };
-        copy18(buf.add(sib_off), path.add(((height - 1) as usize) * N));
-        *buf.add(35) = height as u8;
-        (buf.add(36) as *mut u32).write_unaligned(0u32);
-        keccak256_into(buf, 76, root_dst);
+        let sib_off = if dst_off == 42 { 62usize } else { 42usize };
+        copy20(buf.add(sib_off), path.add(((height - 1) as usize) * N));
+        *buf.add(37) = height as u8;
+        (buf.add(38) as *mut u32).write_unaligned(0u32);
+        keccak256_into(buf, 82, root_dst);
     }
 }
 
-/// Core leanSPHINCS verification for 18-byte `p_seed`, 18-byte `root`, 36-byte `msg`, and 5,646-byte `sig`.
-pub fn verify_core(p_seed: &[u8; N], root: &[u8; N], msg: &[u8; 36], sig: &[u8]) -> bool {
+/// Core leanSPHINCS verification for 20-byte `p_seed`, 20-byte `root`, 40-byte `msg`, and 6,772-byte `sig`.
+pub fn verify_core(p_seed: &[u8; N], root: &[u8; N], msg: &[u8; 40], sig: &[u8]) -> bool {
     if sig.len() != SIG_SIZE {
         return false;
     }
@@ -473,36 +460,36 @@ pub fn verify_core(p_seed: &[u8; N], root: &[u8; N], msg: &[u8; 36], sig: &[u8])
     unsafe {
         let sig_ptr = sig.as_ptr();
 
-        // 1. Message digest: keccak256(R(18) || P(18) || root(18) || 0x00 || 0x28 || context(40) || msg(36))
-        let mut dig_in = [0u8; 132];
+        // 1. Message digest: keccak256(R(20) || P(20) || root(20) || 0x00 || 0x12 || context(18) || msg(40))
+        let mut dig_in = [0u8; 120];
         let dig_p = dig_in.as_mut_ptr();
-        copy18(dig_p, sig_ptr);
-        copy18(dig_p.add(18), p_seed.as_ptr());
-        copy18(dig_p.add(36), root.as_ptr());
-        core::ptr::copy_nonoverlapping(CONTEXT_PREFIX.as_ptr(), dig_p.add(54), 42);
-        core::ptr::copy_nonoverlapping(msg.as_ptr(), dig_p.add(96), 36);
+        copy20(dig_p, sig_ptr);
+        copy20(dig_p.add(20), p_seed.as_ptr());
+        copy20(dig_p.add(40), root.as_ptr());
+        core::ptr::copy_nonoverlapping(CONTEXT_PREFIX.as_ptr(), dig_p.add(60), 20);
+        core::ptr::copy_nonoverlapping(msg.as_ptr(), dig_p.add(80), 40);
         let mut d0 = [0u8; 32];
-        keccak256_into(dig_p, 132, d0.as_mut_ptr());
+        keccak256_into(dig_p, 120, d0.as_mut_ptr());
 
-        let idx_word = (d0.as_ptr().add(20) as *const u32).read_unaligned().to_be();
-        let mut tree = ((idx_word >> 8) & 0x7f_ffff) as u64;
-        let mut leaf = idx_word & 0x1f;
+        let t_raw = (d0.as_ptr().add(22) as *const u32).read_unaligned().to_be();
+        let mut tree = (t_raw & 0x01ff_ffff) as u64;
+        let mut leaf = (*d0.as_ptr().add(26) & 0x1f) as u32;
 
-        // Shared 90-byte scratch buffer (`0..76` input, `40..72` or `58..90` in-place output)
-        let mut buf = [0u8; 90];
+        // Shared 96-byte scratch buffer (`0..82` input, `42..74` or `62..94` in-place output)
+        let mut buf = [0u8; 96];
         let buf_p = buf.as_mut_ptr();
-        copy18(buf_p, p_seed.as_ptr());
+        copy20(buf_p, p_seed.as_ptr());
 
-        // Shared 702-byte pk_buf (`40 + 36*18 = 688`, +14B slack so FORS root 15 can write 32B!)
-        let mut pk_buf = [0u8; 702];
+        // Shared 856-byte pk_buf (`42 + 40*20 = 842`, +14B slack so FORS/WOTS can write 32B!)
+        let mut pk_buf = [0u8; 856];
         let pk_p = pk_buf.as_mut_ptr();
-        copy18(pk_p, p_seed.as_ptr());
+        copy20(pk_p, p_seed.as_ptr());
 
-        // 2. FORS (16 trees of height 10) — roots written directly into `pk_buf[40..328]`!
+        // 2. FORS (17 trees of height 10) — roots written directly into `pk_buf[42..382]`!
         set_adrs_header(buf_p, 0, tree, 3, leaf);
         set_adrs_header(pk_p, 0, tree, 4, leaf);
         let mut i = 0usize;
-        while i < 16 {
+        while i < 17 {
             let bit_pos = i * 10;
             let byte_idx = bit_pos >> 3;
             let bit_off = bit_pos & 7;
@@ -510,45 +497,45 @@ pub fn verify_core(p_seed: &[u8; N], root: &[u8; N], msg: &[u8; 36], sig: &[u8])
                 | ((*d0.as_ptr().add(byte_idx + 1) as u32) << 8)
                 | (*d0.as_ptr().add(byte_idx + 2) as u32);
             let t = ((i as u32) << 10) | ((raw24 >> (14 - bit_off)) & 0x3ff);
-            verify_fors_tree(buf_p, t, sig_ptr.add(18 + i * 198), pk_p.add(40 + i * N));
+            verify_fors_tree(buf_p, t, sig_ptr.add(20 + i * 220), pk_p.add(42 + i * N));
             i += 1;
         }
 
-        // FORS pk hash -> `h_buf` (32 bytes; first 18 bytes = M0)
+        // FORS pk hash -> `h_buf` (32 bytes; first 20 bytes = M0)
         let mut h_buf = [0u8; 32];
         let h_p = h_buf.as_mut_ptr();
-        keccak256_into(pk_p, 40 + 16 * N, h_p);
+        keccak256_into(pk_p, 42 + 17 * N, h_p);
 
-        // 3. Hypertree Layer 0 (height 5): WOTS writes directly into buf[40] or buf[58]!
-        let slot0 = if (leaf & 1) == 0 { 40usize } else { 58usize };
-        if !verify_wots(buf_p, pk_p, 0, tree, leaf, h_p, sig_ptr.add(3186), buf_p.add(slot0)) {
+        // 3. Hypertree Layer 0 (height 5)
+        let slot0 = if (leaf & 1) == 0 { 42usize } else { 62usize };
+        if !verify_wots(buf_p, pk_p, 0, tree, leaf, h_p, sig_ptr.add(3760), buf_p.add(slot0)) {
             return false;
         }
-        verify_merkle_path(buf_p, 0, tree, leaf, 5, sig_ptr.add(3838), h_p);
+        verify_merkle_path(buf_p, 0, tree, leaf, 5, sig_ptr.add(4564), h_p);
 
         // 4. Hypertree Layer 1 (height 5)
         leaf = (tree & 0x1f) as u32;
         tree >>= 5;
-        let slot1 = if (leaf & 1) == 0 { 40usize } else { 58usize };
-        if !verify_wots(buf_p, pk_p, 1, tree, leaf, h_p, sig_ptr.add(3928), buf_p.add(slot1)) {
+        let slot1 = if (leaf & 1) == 0 { 42usize } else { 62usize };
+        if !verify_wots(buf_p, pk_p, 1, tree, leaf, h_p, sig_ptr.add(4664), buf_p.add(slot1)) {
             return false;
         }
-        verify_merkle_path(buf_p, 1, tree, leaf, 5, sig_ptr.add(4580), h_p);
+        verify_merkle_path(buf_p, 1, tree, leaf, 5, sig_ptr.add(5468), h_p);
 
-        // 5. Hypertree Layer 2 (height 18)
-        leaf = (tree & 0x3_ffff) as u32;
-        tree >>= 18;
-        let slot2 = if (leaf & 1) == 0 { 40usize } else { 58usize };
-        if !verify_wots(buf_p, pk_p, 2, tree, leaf, h_p, sig_ptr.add(4670), buf_p.add(slot2)) {
+        // 5. Hypertree Layer 2 (height 20)
+        leaf = (tree & 0xf_ffff) as u32;
+        tree >>= 20;
+        let slot2 = if (leaf & 1) == 0 { 42usize } else { 62usize };
+        if !verify_wots(buf_p, pk_p, 2, tree, leaf, h_p, sig_ptr.add(5568), buf_p.add(slot2)) {
             return false;
         }
-        verify_merkle_path(buf_p, 2, tree, leaf, 18, sig_ptr.add(5322), h_p);
+        verify_merkle_path(buf_p, 2, tree, leaf, 20, sig_ptr.add(6372), h_p);
 
-        // Compare 18 bytes via 3 unaligned loads (`u64`, `u64`, `u16`)
+        // Compare 20 bytes via 3 unaligned loads (`u64`, `u64`, `u32`)
         let r_p = root.as_ptr();
         (h_p as *const u64).read_unaligned() == (r_p as *const u64).read_unaligned()
             && (h_p.add(8) as *const u64).read_unaligned() == (r_p.add(8) as *const u64).read_unaligned()
-            && (h_p.add(16) as *const u16).read_unaligned() == (r_p.add(16) as *const u16).read_unaligned()
+            && (h_p.add(16) as *const u32).read_unaligned() == (r_p.add(16) as *const u32).read_unaligned()
     }
 }
 
@@ -610,19 +597,19 @@ pub fn dispatch_calldata(cd: &[u8], out: &mut [u8; 32]) -> bool {
         let m0_word = &cd[0x44..0x64];
         let m1_word = &cd[0x64..0x84];
 
-        // Reject non-zero low padding bytes on P (14B), root (14B), m1 (28B)
-        let pad_ok = p_word[18..32].iter().all(|&b| b == 0)
-            && root_word[18..32].iter().all(|&b| b == 0)
-            && m1_word[4..32].iter().all(|&b| b == 0);
+        // Reject non-zero low padding bytes on P (12B), root (12B), m1 (24B)
+        let pad_ok = p_word[20..32].iter().all(|&b| b == 0)
+            && root_word[20..32].iter().all(|&b| b == 0)
+            && m1_word[8..32].iter().all(|&b| b == 0);
 
         let valid = if pad_ok {
             let mut p = [0u8; N];
             let mut root = [0u8; N];
-            let mut msg = [0u8; 36];
+            let mut msg = [0u8; 40];
             p.copy_from_slice(&p_word[..N]);
             root.copy_from_slice(&root_word[..N]);
             msg[0..32].copy_from_slice(m0_word);
-            msg[32..36].copy_from_slice(&m1_word[..4]);
+            msg[32..40].copy_from_slice(&m1_word[..8]);
             verify_core(&p, &root, &msg, sig)
         } else {
             false
@@ -643,9 +630,9 @@ pub fn dispatch_calldata(cd: &[u8], out: &mut [u8; 32]) -> bool {
         let valid = if key.len() == PK_SIZE {
             let mut p = [0u8; N];
             let mut root = [0u8; N];
-            let mut msg = [0u8; 36];
-            p.copy_from_slice(&key[0..18]);
-            root.copy_from_slice(&key[18..36]);
+            let mut msg = [0u8; 40];
+            p.copy_from_slice(&key[0..20]);
+            root.copy_from_slice(&key[20..40]);
             msg[0..32].copy_from_slice(&cd[0x24..0x44]);
             verify_core(&p, &root, &msg, sig)
         } else {
@@ -757,7 +744,7 @@ mod tests {
         assert_eq!(out[31], 0);
 
         // Signature bit-flips across FORS, WOTS, and hypertree rejected
-        for &pos in &[0usize, 18, 1500, 3186, 3928, 4670, 5645] {
+        for &pos in &[0usize, 20, 1500, 3760, 4664, 5568, 6771] {
             let mut bad = sig.clone();
             bad[pos] ^= 1;
             assert!(dispatch_calldata(
@@ -769,7 +756,7 @@ mod tests {
 
         // Wrong length returns false (does not revert)
         assert!(dispatch_calldata(
-            &abi_encode_lean_sphincs(&p_word, &root_word, &m0_word, &m1_word, &sig[..5645]),
+            &abi_encode_lean_sphincs(&p_word, &root_word, &m0_word, &m1_word, &sig[..6771]),
             &mut out
         ));
         assert_eq!(out[31], 0);
@@ -792,7 +779,7 @@ mod tests {
         assert_eq!(&out[0..4], &SEL_ERC7913);
 
         // Wrong key length, wrong sig length, wrong hash return 0xffffffff
-        assert!(dispatch_calldata(&abi_encode_erc7913(&pk[..35], &hash, &sig), &mut out));
+        assert!(dispatch_calldata(&abi_encode_erc7913(&pk[..39], &hash, &sig), &mut out));
         assert_eq!(&out[0..4], &ERC7913_FAIL);
 
         let mut bad_hash = hash;

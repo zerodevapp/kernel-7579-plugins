@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
 """Hand-assembled extreme-optimized EVM bytecode generator for Ethereum's finalized leanSPHINCS verifier
-(`ethereum/lean-sphincs` commit `164608f`: `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`).
+(`ethereum/lean-sphincs` commit `b8baf1b`: `leanSPHINCS:160-v1`, `n=20`, `h=20+5+5`, `FORS 17x10`, `WOTS+C v=40,w=16,T=375`).
 
-Generates `src/utils/LeanSphincsVerifierHandrolled.sol`, a single deployed contract
+Generates `src/utils/LeanSphincsVerifierHandrolled.sol`, a single `< 24,576 B` (EIP-170) contract
 implementing BOTH:
   - `ILeanSphincs.verify(bytes32 P, bytes32 root, bytes32 m0, bytes32 m1, bytes calldata sig) -> bool`
   - `IERC7913SignatureVerifier.verify(bytes calldata key, bytes32 hash, bytes calldata sig) -> bytes4`
-
-Key EVM-level optimizations over upstream Solidity/Yul `LeanSphincs.sol` (81,967 gas warm):
-  1. Native dual-selector dispatch with branchless `MEM_RET_OK` return: eliminates the +4,600 gas
-     ERC-7913 wrapper hop & 5,646B calldata copy and early-exits on non-zero `P`/`m1` padding.
-  2. 36 inlined computed-`JUMP` fallthrough WOTS+C chains inside `sub_wots`, padded to an exact
-     16-byte stride using zero-extra-gas `PUSH2`/`PUSH3` immediates (`PUSH0` at `step == 0`):
-     - Pre-shifts `digits >> 112` once for SWAR (`SWAR_MUL_9_SHL112` wraps upper terms mod 2^256)
-       and extracts `16 * d_i` directly via `(d112 >> (136 - 4*i)) & 0xF0` (zero `BYTE`, zero `MUL`).
-     - Zero return jumps, zero binary-tree branches, zero per-step loop overhead.
-  3. All 16 FORS trees and all hypertree Merkle paths (`path5` ×2 + `path18`) fully inlined using
-     immutable `idx0` on stack + pre-write `MSTORE(0x20, (lvl << 224) | (idx0 << (192 - lvl)))`
-     before `MSTORE(0x28, left)` (spilled low bits overwritten immediately by `MSTORE(0x28)`),
-     bit-mask parity `idx0 & (1 << (lvl - 1))`, and 9-gas compile-time constant ADRS at top levels.
-  4. 100% stack-resident hypertree Layers 0..2 (`p_sig`, `tail`, `tree`, `lay`, `leaf` never spill
-     to memory; max memory footprint 0x360).
 """
 
 import os
@@ -42,8 +27,6 @@ for _i in range(1, 17):
 
 
 class Asm:
-    """Two-pass EVM bytecode assembler with fixed-width 2-byte label references."""
-
     def __init__(self):
         self.items = []
         self.labels = {}
@@ -115,44 +98,37 @@ class Asm:
         return bytes(out)
 
 
-# Scratch memory slots (above 0x31d end of WOTS pk buffer)
-MEM_ROOT = 0x320
-MEM_RET_OK = 0x340
+# Scratch memory slots (safely above 0x60 + 842 + 12 = 0x3b6 end of WOTS pk buffer)
+MEM_ROOT = 0x3C0
+MEM_RET_OK = 0x3E0
 
-MASK18 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0000000000000000000000000000
+MASK20 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF000000000000000000000000
 SEL_LEAN_SPHINCS = 0xF2FD7E98  # verify(bytes32,bytes32,bytes32,bytes32,bytes)
 SEL_ERC7913 = 0x024AD318       # verify(bytes,bytes32,bytes)
 ERC7913_OK = 0x024AD318 << 224
 ERC7913_FAIL = 0xFFFFFFFF << 224
 
-CONTEXT_WORD_36 = 0x286C65616E535048494E43533A6E31383A68352E352E31383A6B3136613130
-CONTEXT_WORD_40 = 0x4E43533A6E31383A68352E352E31383A6B313661313077313676333654333430
+# 0x00 || 0x12 || "leanSPHINCS:160-v1" (20 bytes) stored at 0x3c (31-byte value -> leading 0x00 at 0x3c)
+CONTEXT_WORD_3C = 0x126C65616E535048494E43533A3136302D7631000000000000000000000000
 
-SWAR_MASK_NIB = 0x0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F
-SWAR_MASK_BYTE = 0x00FF00FF00FF00FF00FF00FF00FF00FF00FF
-# Pre-shifted by 112 bits so the 9-lane sum lands in bits 240..255 and upper convolution terms wrap mod 2^256!
-SWAR_MUL_9_SHL112 = 0x000100010001000100010001000100010001 << 112
+SWAR_MASK_NIB = 0x0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F
+SWAR_MASK_BYTE = 0x00FF00FF00FF00FF00FF00FF00FF00FF00FF00FF
+# Pre-shifted by 96 bits so the 10-lane sum lands in bits 240..255!
+SWAR_MUL_10_SHL96 = 0x0001000100010001000100010001000100010001 << 96
 
 
-def emit_merkle_levels(a: Asm, prefix: str, p_dup: str, height: int, base_off: int, const_top_idx: int = 0):
-    """Emit `height` inlined Merkle levels using immutable `idx0` on stack and pre-write `MSTORE(0x20)`.
-    Trick: `(lvl << 224) | (idx0 << (192 - lvl))` places exact `(lvl, idx0 >> lvl)` into bytes `0x20..0x27`,
-    and the low `lvl` bits spilling into `0x28..0x2A` are immediately overwritten by `MSTORE(0x28, left)`.
-    Parity check uses `idx0 & (1 << (lvl - 1))` directly (no SHR, no mutating idx, no base word on stack).
-    At the final level `height`, `idx0 >> height` is compile-time constant `const_top_idx`, so ADRS is a
-    single 9-gas `PUSH; PUSH 0x20; MSTORE`.
-
-    Entry stack: [..., p, ..., idx0, h0]  (where `p` is at `p_dup` when stack is `[..., idx0, h]`)
-    Exit  stack: [..., h_root]            (`idx0` is consumed and popped at final level)
+def emit_merkle_levels(a: Asm, prefix: str, p_dup: str, height: int, base_off: int, const_top_idx: int | None = 0):
+    """Emit `height` inlined Merkle levels (n=20: ADRS height/idx at 0x22, left at 0x2a, right at 0x3e, len 0x52).
+    Entry stack: [..., p, ..., idx0, h0]
+    Exit  stack: [..., h_root]
     """
     for lvl in range(1, height + 1):
-        sib_off = base_off + 18 * (lvl - 1)
+        sib_off = base_off + 20 * (lvl - 1)
         is_last = (lvl == height)
 
-        # 1. Write bytes 0x20..0x27 = (lvl << 224) | ((idx0 >> lvl) << 192) BEFORE MSTORE(0x28)
-        if is_last:
+        if is_last and const_top_idx is not None:
             a.push((lvl << 224) | (const_top_idx << 192))
-            a.push(0x20)
+            a.push(0x22)
             a.op("MSTORE")
         else:
             a.op("DUP2")  # idx0
@@ -160,10 +136,9 @@ def emit_merkle_levels(a: Asm, prefix: str, p_dup: str, height: int, base_off: i
             a.op("SHL")
             a.push(lvl << 224)
             a.op("OR")
-            a.push(0x20)
+            a.push(0x22)
             a.op("MSTORE")
 
-        # 2. Load sibling, branch on bit (lvl - 1) of idx0, store (left, right) at (0x28, 0x3A)
         a.op(p_dup)  # p
         if sib_off != 0:
             a.push(sib_off)
@@ -176,63 +151,15 @@ def emit_merkle_levels(a: Asm, prefix: str, p_dup: str, height: int, base_off: i
         a.jumpi(lbl_ns)
         a.op("SWAP1")
         a.jumpdest(lbl_ns)
-        a.push(0x28)
+        a.push(0x2A)
         a.op("MSTORE")
-        a.push(0x3A)
-        a.op("MSTORE")        # [..., idx0]
+        a.push(0x3E)
+        a.op("MSTORE")
         if is_last:
             a.op("POP")       # pop idx0
-        a.push(0x4C)
+        a.push(0x52)
         a.push(0)
-        a.op("KECCAK256")     # [..., (idx0,) h_next]
-
-
-def emit_inlined_fors_tree(a: Asm, tree_idx: int):
-    """Fully inlined FORS tree `tree_idx` (0..15).
-    Precondition: memory[0x08..0x1F] already holds `tail || layer=0 || tree || type=3 || leaf`.
-    Entry stack: [..., p, d0]  (d0 on top for zero-cost consume on tree 15!)
-    Exit  stack: [..., p, d0]  (for tree_idx < 15), or [..., p] (for tree_idx == 15)
-    """
-    p_base = 18 + 198 * tree_idx
-    shift_amt = 246 - 10 * tree_idx
-    is_last_tree = (tree_idx == 15)
-
-    # 1. Extract t0 = (tree_idx << 10) | ((d0 >> shift_amt) & 0x3FF)
-    if not is_last_tree:
-        a.op("DUP1")  # d0
-    a.push(shift_amt)
-    a.op("SHR")
-    if tree_idx != 0:
-        a.push(0x3FF)
-        a.op("AND")
-        a.push(tree_idx << 10)
-        a.op("OR")
-    # Stack: [..., p, (d0,) t0]
-    p_dup_l0 = "DUP2" if is_last_tree else "DUP3"
-    p_dup_levels = "DUP3" if is_last_tree else "DUP4"
-
-    # 2. Level 0 leaf hash: write 0x20..0x27 = (0 << 224) | (t0 << 192) BEFORE MSTORE(0x28, sk)
-    a.op("DUP1")
-    a.push(192)
-    a.op("SHL")
-    a.push(0x20)
-    a.op("MSTORE")
-    a.op(p_dup_l0)  # p
-    a.push(p_base)
-    a.op("ADD")
-    a.op("CALLDATALOAD")
-    a.push(0x28)
-    a.op("MSTORE")
-    a.push(0x3A)
-    a.push(0)
-    a.op("KECCAK256")
-    # Stack: [..., p, (d0,) t0, h0]
-
-    # 3. Levels 1..10 (with compile-time constant top index = tree_idx at level 10)
-    emit_merkle_levels(a, f"f{tree_idx}", p_dup_levels, 10, p_base + 18, const_top_idx=tree_idx)
-    # Stack: [..., p, (d0,) h_root]
-    a.push(0x88 + 18 * tree_idx)
-    a.op("MSTORE")
+        a.op("KECCAK256")
 
 
 def build_runtime() -> bytes:
@@ -268,7 +195,6 @@ def build_runtime() -> bytes:
     a.op("LT")
     a.jumpi("bad_calldata")
 
-    # Store success return value (`1`) once for branchless final return
     a.push(1)
     a.push(MEM_RET_OK)
     a.op("MSTORE")
@@ -290,12 +216,12 @@ def build_runtime() -> bytes:
     a.jumpi("bad_calldata")
     a.op("SWAP1")
     a.op("CALLDATALOAD")
-    a.push(5646)
+    a.push(6772)
     a.op("EQ")
     a.op("ISZERO")
     a.jumpi("ret_fail")
     a.op("DUP1")
-    a.push(5646)
+    a.push(6772)
     a.op("ADD")
     a.op("CALLDATASIZE")
     a.op("LT")
@@ -305,23 +231,23 @@ def build_runtime() -> bytes:
     a.push(0x04)
     a.op("CALLDATALOAD")  # [p_sig, P]
     a.op("DUP1")
-    a.push(144)
+    a.push(160)
     a.op("SHL")
     a.push(0x64)
     a.op("CALLDATALOAD")  # m1
     a.op("DUP1")
-    a.push(32)
+    a.push(64)
     a.op("SHL")
     a.op("SWAP1")
     a.op("SWAP2")
     a.op("OR")
-    # Early fail if non-zero padding in low 14B of P or low 28B of m1!
+    # Early fail if non-zero padding in low 12B of P or low 24B of m1!
     a.jumpi("ret_fail")
-    a.push(0x80)
+    a.push(0x70)
     a.op("MSTORE")
     a.push(0x44)
     a.op("CALLDATALOAD")
-    a.push(0x60)
+    a.push(0x3A0)
     a.op("MSTORE")
     a.push(0x24)
     a.op("CALLDATALOAD")  # [p_sig, P, root]
@@ -356,14 +282,14 @@ def build_runtime() -> bytes:
     a.jumpi("bad_calldata")
     a.op("DUP1")
     a.op("CALLDATALOAD")
-    a.push(36)
+    a.push(40)
     a.op("EQ")
     a.op("ISZERO")
     a.jumpi("ret_fail")
     a.push(32)
     a.op("ADD")
     a.op("DUP1")
-    a.push(36)
+    a.push(40)
     a.op("ADD")
     a.op("CALLDATASIZE")
     a.op("LT")
@@ -387,12 +313,12 @@ def build_runtime() -> bytes:
     a.jumpi("bad_calldata")
     a.op("SWAP1")
     a.op("CALLDATALOAD")
-    a.push(5646)
+    a.push(6772)
     a.op("EQ")
     a.op("ISZERO")
     a.jumpi("ret_fail")
     a.op("DUP1")
-    a.push(5646)
+    a.push(6772)
     a.op("ADD")
     a.op("CALLDATASIZE")
     a.op("LT")
@@ -401,19 +327,18 @@ def build_runtime() -> bytes:
 
     a.push(0x24)
     a.op("CALLDATALOAD")
-    a.push(0x60)
+    a.push(0x3A0)
     a.op("MSTORE")
-    # Note: 0x80 and MEM_PAD_BAD are already 0 (fresh EVM memory)!
+    # 0x70 is already 0 in fresh EVM memory!
 
     a.op("SWAP1")          # [p_sig, p_key]
-    # Note: P does not need MASK18 — every use of P overwrites bytes >= 18 or shifts them out via SHR(112)!
     a.op("DUP1")
     a.op("CALLDATALOAD")   # [p_sig, p_key, P_raw]
     a.op("SWAP1")
-    a.push(18)
+    a.push(20)
     a.op("ADD")
     a.op("CALLDATALOAD")
-    a.push(MASK18)
+    a.push(MASK20)
     a.op("AND")            # [p_sig, P_raw, root]
 
     # =========================================================================
@@ -428,17 +353,18 @@ def build_runtime() -> bytes:
     a.push(0)
     a.op("MSTORE")
     a.op("DUP2")           # P
-    a.push(0x12)
+    a.push(0x14)
     a.op("MSTORE")
-    a.push(0x24)
+    a.push(0x28)
     a.op("MSTORE")         # [p_sig, P]
-    a.push(CONTEXT_WORD_36)
-    a.push(0x36)
+    a.push(CONTEXT_WORD_3C)
+    a.push(0x3C)
     a.op("MSTORE")
-    a.push(CONTEXT_WORD_40)
-    a.push(0x40)
+    a.push(0x3A0)
+    a.op("MLOAD")
+    a.push(0x50)
     a.op("MSTORE")
-    a.push(0x84)
+    a.push(0x78)
     a.push(0)
     a.op("KECCAK256")      # [p_sig, P, d0]
 
@@ -449,7 +375,7 @@ def build_runtime() -> bytes:
     a.op("DUP1")
     a.push(0x60)
     a.op("MSTORE")
-    a.push(112)
+    a.push(96)
     a.op("SHR")
     a.push(176)
     a.op("SHL")            # [p_sig, d0, tail]
@@ -457,9 +383,9 @@ def build_runtime() -> bytes:
     a.op("SWAP1")          # [tail, p_sig, d0]
 
     a.op("DUP1")
-    a.push(72)
+    a.push(48)
     a.op("SHR")
-    a.push(0x7FFFFF)
+    a.push(0x1FFFFFF)
     a.op("AND")            # [tail, p_sig, d0, tree]
     a.op("SWAP2")          # [tail, tree, d0, p_sig]
     a.op("SWAP1")          # [tail, tree, p_sig, d0]
@@ -473,7 +399,7 @@ def build_runtime() -> bytes:
     a.op("SWAP1")          # [tail, tree, lay0, p_sig, d0]
 
     a.op("DUP1")           # d0
-    a.push(64)
+    a.push(40)
     a.op("SHR")
     a.push(0x1F)
     a.op("AND")            # [tail, tree, lay0, p_sig, d0, leaf0]
@@ -486,166 +412,267 @@ def build_runtime() -> bytes:
     a.op("DUP1")
     a.push(4 << 96)
     a.op("OR")
-    a.push(0x68)
+    a.push(0x6A)
     a.op("MSTORE")
 
-    # Seed memory[0x08..0x1F] ONCE with fors_base (`type=3`); never overwritten across all 16 FORS trees!
     a.push(3 << 96)
     a.op("OR")
-    a.push(0x08)
+    a.push(0x0A)
     a.op("MSTORE")         # [tail, tree, lay0, p_sig, d0, leaf0]
     a.op("SWAP2")          # [tail, tree, lay0, leaf0, d0, p_sig]
     a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, d0]
 
     # =========================================================================
-    # 2. All 16 FORS Trees Fully Inlined (Stack: [..., p_sig, d0] -> [..., p_sig])
+    # 2. FORS: 17 trees x height 10
+    #    8-tree unrolled loop (2 iterations: trees 0..7 and 8..15) + tree 16 inlined!
+    #    Stack on entry: [tail, tree, lay0, leaf0, p_sig, d0]
+    #    Loop stack: [..., p_sig, p_cur, out_off, tree_base, d0_cur]
     # =========================================================================
-    for tree_idx in range(16):
-        emit_inlined_fors_tree(a, tree_idx)
+    a.op("DUP2")           # p_sig
+    a.push(20)
+    a.op("ADD")            # p_cur = p_sig + 20
+    a.push(0x8A)           # out_off
+    a.push(0)              # tree_base
+    # Stack: [..., p_sig, d0, p_cur, out_off, tree_base]
+    a.op("SWAP3")          # [..., p_sig, tree_base, p_cur, out_off, d0]
+    a.op("SWAP2")          # [..., p_sig, tree_base, d0, out_off, p_cur]
+    a.op("SWAP3")          # [..., p_sig, p_cur, d0, out_off, tree_base]
+    a.op("SWAP2")          # [..., p_sig, p_cur, tree_base, out_off, d0]
+    # Let's keep clean order: [..., p_sig, p_cur, out_off, tree_base, d0_cur]
+    a.op("SWAP1")
+    a.op("SWAP2")
+    a.op("SWAP1")          # [..., p_sig, p_cur, out_off, tree_base, d0_cur]
 
-    # FORS public key (bottom message M0)
-    a.push(328)
+    a.jumpdest("fors_loop")
+    for k in range(8):
+        # Stack: [..., p_sig, p_cur, out_off, tree_base, d0_cur]
+        a.op("DUP1")
+        a.push(246 - 10 * k)
+        a.op("SHR")
+        if k != 0:
+            a.push(0x3FF)
+            a.op("AND")
+        a.op("DUP3")       # tree_base
+        if k != 0:
+            a.push(k)
+            a.op("ADD")
+        a.push(10)
+        a.op("SHL")
+        a.op("OR")         # [..., p_cur, out_off, tree_base, d0_cur, t0]
+
+        a.op("DUP1")
+        a.push(192)
+        a.op("SHL")
+        a.push(0x22)
+        a.op("MSTORE")
+        a.op("DUP5")       # p_cur
+        if k != 0:
+            a.push(220 * k)
+            a.op("ADD")
+        a.op("CALLDATALOAD")
+        a.push(0x2A)
+        a.op("MSTORE")
+        a.push(0x3E)
+        a.push(0)
+        a.op("KECCAK256")
+        # Stack: [..., p_cur, out_off, tree_base, d0_cur, t0, h0] -> p_cur is DUP6!
+        emit_merkle_levels(a, f"fl{k}", "DUP6", 10, 20 + 220 * k, const_top_idx=None)
+        # Stack: [..., p_cur, out_off, tree_base, d0_cur, h_root]
+        a.op("DUP4")       # out_off
+        if k != 0:
+            a.push(20 * k)
+            a.op("ADD")
+        a.op("MSTORE")
+
+    # Advance: d0_cur <<= 80, tree_base += 8, out_off += 160, p_cur += 1760
+    a.push(80)
+    a.op("SHL")
+    a.op("SWAP1")
+    a.push(8)
+    a.op("ADD")
+    a.op("SWAP1")
+    a.op("SWAP2")
+    a.push(160)
+    a.op("ADD")
+    a.op("SWAP2")
+    a.op("SWAP3")
+    a.push(1760)
+    a.op("ADD")
+    a.op("SWAP3")
+    # Stack: [..., p_sig, p_cur', out_off', tree_base', d0_cur']
+    a.push(16)
+    a.op("DUP3")           # tree_base'
+    a.op("LT")             # tree_base' < 16
+    a.jumpi("fors_loop")
+
+    # Tree 16 (last FORS tree, consumes d0_cur', drops tree_base', out_off', p_cur')
+    # Stack: [..., p_sig, p_cur', out_off', tree_base', d0_cur']
+    a.push(246)
+    a.op("SHR")
+    a.push(16 << 10)
+    a.op("OR")             # t0 for tree 16
+    a.op("SWAP1")
+    a.op("POP")            # drop tree_base'
+    a.op("SWAP1")
+    a.op("POP")            # drop out_off'
+    # Stack: [..., p_sig, p_cur' (= p_sig + 3540), t0]
+    a.op("DUP1")
+    a.push(192)
+    a.op("SHL")
+    a.push(0x22)
+    a.op("MSTORE")
+    a.op("DUP2")           # p_cur'
+    a.op("CALLDATALOAD")
+    a.push(0x2A)
+    a.op("MSTORE")
+    a.push(0x3E)
+    a.push(0)
+    a.op("KECCAK256")      # [..., p_sig, p_cur', t0, h0]
+    emit_merkle_levels(a, "f16", "DUP3", 10, 20, const_top_idx=16)
+    a.push(0x8A + 20 * 16)
+    a.op("MSTORE")
+    a.op("POP")            # drop p_cur' -> Stack: [tail, tree, lay0, leaf0, p_sig]
+
+    # FORS public key (bottom message M0): 42 + 17*20 = 382 bytes
+    a.push(382)
     a.push(0x60)
     a.op("KECCAK256")      # [tail, tree, lay0, leaf0, p_sig, M0]
 
     # =========================================================================
-    # 3. Hypertree Layers 0, 1, 2 (100% register/stack-resident — zero memory spills!)
+    # 3. Hypertree Layers 0, 1, 2 (heights 5, 5, 20)
     # =========================================================================
-    # --- Layer 0 WOTS: [tail, tree, lay0, leaf0, p_sig, M0] ---
+    # --- Layer 0 WOTS (offset 3760) ---
     a.push_label("wots_ret_0")
-    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, ret_pc, M0]
-    a.op("DUP3")           # p_sig
-    a.push(3186)
+    a.op("SWAP1")
+    a.op("DUP3")
+    a.push(3760)
     a.op("ADD")
-    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, ret_pc, p, M0]
-    a.op("DUP6")           # lay0
-    a.op("DUP6")           # leaf0
+    a.op("SWAP1")
+    a.op("DUP6")
+    a.op("DUP6")
     a.push(64)
     a.op("SHL")
     a.op("OR")
-    a.op("SWAP1")          # [tail, tree, lay0, leaf0, p_sig, ret_pc, p, base, M0]
+    a.op("SWAP1")
     a.jump("sub_wots")
     a.jumpdest("wots_ret_0")
-    # Stack: [tail, tree, lay0, leaf0, p_sig, pk0]
 
-    # --- Layer 0 Path5 (inlined): consumes lay0 & leaf0 -> [tail, tree, p_sig, M1] ---
-    a.op("SWAP3")          # [tail, tree, pk0, leaf0, p_sig, lay0]
+    # --- Layer 0 Path5 (offset 4564) ---
+    a.op("SWAP3")
     a.push(2 << 96)
     a.op("OR")
-    a.push(0x08)
-    a.op("MSTORE")         # [tail, tree, pk0, leaf0, p_sig]
-    a.op("SWAP2")          # [tail, tree, p_sig, leaf0, pk0]
-    a.op("DUP3")           # p_sig
-    a.push(3838)
-    a.op("ADD")            # [tail, tree, p_sig, leaf0, pk0, p]
-    a.op("SWAP2")          # [tail, tree, p_sig, p, pk0, leaf0]
-    a.op("SWAP1")          # [tail, tree, p_sig, p, leaf0, pk0]
+    a.push(0x0A)
+    a.op("MSTORE")
+    a.op("SWAP2")
+    a.op("DUP3")
+    a.push(4564)
+    a.op("ADD")
+    a.op("SWAP2")
+    a.op("SWAP1")
     emit_merkle_levels(a, "p5_0", "DUP3", 5, 0, const_top_idx=0)
     a.op("SWAP1")
-    a.op("POP")            # [tail, tree, p_sig, M1]
+    a.op("POP")
 
-    # --- Layer 1 setup: [tail, tree, p_sig, M1] -> [tail, tree1, p_sig, leaf1, lay1, M1] ---
-    a.op("SWAP2")          # [tail, M1, p_sig, tree]
+    # --- Layer 1 setup ---
+    a.op("SWAP2")
     a.op("DUP1")
     a.push(0x1F)
-    a.op("AND")            # [tail, M1, p_sig, tree, leaf1]
+    a.op("AND")
     a.op("SWAP1")
     a.push(5)
-    a.op("SHR")            # [tail, M1, p_sig, leaf1, tree1]
+    a.op("SHR")
     a.op("DUP1")
     a.push(104)
     a.op("SHL")
-    a.op("DUP6")           # tail
+    a.op("DUP6")
     a.push(1 << 168)
     a.op("OR")
-    a.op("OR")             # [tail, M1, p_sig, leaf1, tree1, lay1]
-    a.op("SWAP1")          # [tail, M1, p_sig, leaf1, lay1, tree1]
-    a.op("SWAP4")          # [tail, tree1, p_sig, leaf1, lay1, M1]
+    a.op("OR")
+    a.op("SWAP1")
+    a.op("SWAP4")
 
-    # --- Layer 1 WOTS ---
+    # --- Layer 1 WOTS (offset 4664) ---
     a.push_label("wots_ret_1")
-    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, lay1, ret_pc, M1]
-    a.op("DUP5")           # p_sig
-    a.push(3928)
+    a.op("SWAP1")
+    a.op("DUP5")
+    a.push(4664)
     a.op("ADD")
-    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, lay1, ret_pc, p, M1]
-    a.op("DUP4")           # lay1
-    a.op("DUP6")           # leaf1
+    a.op("SWAP1")
+    a.op("DUP4")
+    a.op("DUP6")
     a.push(64)
     a.op("SHL")
     a.op("OR")
-    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, lay1, ret_pc, p, base, M1]
+    a.op("SWAP1")
     a.jump("sub_wots")
     a.jumpdest("wots_ret_1")
-    # Stack: [tail, tree1, p_sig, leaf1, lay1, pk1]
 
-    # --- Layer 1 Path5 (inlined): consumes lay1 & leaf1 -> [tail, tree1, p_sig, M2] ---
-    a.op("SWAP1")          # [tail, tree1, p_sig, leaf1, pk1, lay1]
+    # --- Layer 1 Path5 (offset 5468) ---
+    a.op("SWAP1")
     a.push(2 << 96)
     a.op("OR")
-    a.push(0x08)
-    a.op("MSTORE")         # [tail, tree1, p_sig, leaf1, pk1]
-    a.op("DUP3")           # p_sig
-    a.push(4580)
-    a.op("ADD")            # [tail, tree1, p_sig, leaf1, pk1, p]
-    a.op("SWAP2")          # [tail, tree1, p_sig, p, pk1, leaf1]
-    a.op("SWAP1")          # [tail, tree1, p_sig, p, leaf1, pk1]
+    a.push(0x0A)
+    a.op("MSTORE")
+    a.op("DUP3")
+    a.push(5468)
+    a.op("ADD")
+    a.op("SWAP2")
+    a.op("SWAP1")
     emit_merkle_levels(a, "p5_1", "DUP3", 5, 0, const_top_idx=0)
     a.op("SWAP1")
-    a.op("POP")            # [tail, tree1, p_sig, M2]
+    a.op("POP")
 
-    # --- Layer 2 setup: consumes tail & tree1 -> [p_sig, lay2, leaf2, M2] ---
-    a.op("SWAP3")          # [M2, tree1, p_sig, tail]
+    # --- Layer 2 setup (leaf2 = tree1 & 0xfffff, tree2 = tree1 >> 20) ---
+    a.op("SWAP3")
     a.push(2 << 168)
-    a.op("OR")             # [M2, tree1, p_sig, tail_l2]
-    a.op("DUP3")           # tree1
-    a.push(18)
+    a.op("OR")
+    a.op("DUP3")
+    a.push(20)
     a.op("SHR")
     a.push(104)
     a.op("SHL")
-    a.op("OR")             # [M2, tree1, p_sig, lay2]
-    a.op("SWAP2")          # [M2, lay2, p_sig, tree1]
-    a.push(0x3FFFF)
-    a.op("AND")            # [M2, lay2, p_sig, leaf2]
-    a.op("SWAP1")          # [M2, lay2, leaf2, p_sig]
-    a.op("SWAP3")          # [p_sig, lay2, leaf2, M2]
+    a.op("OR")
+    a.op("SWAP2")
+    a.push(0xFFFFF)
+    a.op("AND")
+    a.op("SWAP1")
+    a.op("SWAP3")
 
-    # --- Layer 2 WOTS ---
+    # --- Layer 2 WOTS (offset 5568) ---
     a.push_label("wots_ret_2")
-    a.op("SWAP1")          # [p_sig, lay2, leaf2, ret_pc, M2]
-    a.op("DUP5")           # p_sig
-    a.push(4670)
+    a.op("SWAP1")
+    a.op("DUP5")
+    a.push(5568)
     a.op("ADD")
-    a.op("SWAP1")          # [p_sig, lay2, leaf2, ret_pc, p, M2]
-    a.op("DUP5")           # lay2
-    a.op("DUP5")           # leaf2
+    a.op("SWAP1")
+    a.op("DUP5")
+    a.op("DUP5")
     a.push(64)
     a.op("SHL")
     a.op("OR")
-    a.op("SWAP1")          # [p_sig, lay2, leaf2, ret_pc, p, base, M2]
+    a.op("SWAP1")
     a.jump("sub_wots")
     a.jumpdest("wots_ret_2")
-    # Stack: [p_sig, lay2, leaf2, pk2]
 
-    # --- Layer 2 Path18 (inlined): consumes p_sig, lay2, leaf2 -> [h_root] ---
-    a.op("SWAP2")          # [p_sig, pk2, leaf2, lay2]
+    # --- Layer 2 Path20 (offset 6372) ---
+    a.op("SWAP2")
     a.push(2 << 96)
     a.op("OR")
-    a.push(0x08)
-    a.op("MSTORE")         # [p_sig, pk2, leaf2]
-    a.op("SWAP1")          # [p_sig, leaf2, pk2]
-    a.op("SWAP2")          # [pk2, leaf2, p_sig]
-    a.push(5322)
-    a.op("ADD")            # [pk2, leaf2, p]
-    a.op("SWAP2")          # [p, leaf2, pk2]
-    emit_merkle_levels(a, "p18", "DUP3", 18, 0, const_top_idx=0)
+    a.push(0x0A)
+    a.op("MSTORE")
     a.op("SWAP1")
-    a.op("POP")            # [h_root]
+    a.op("SWAP2")
+    a.push(6372)
+    a.op("ADD")
+    a.op("SWAP2")
+    emit_merkle_levels(a, "p20", "DUP3", 20, 0, const_top_idx=0)
+    a.op("SWAP1")
+    a.op("POP")
 
     # =========================================================================
     # 4. Final Check & Branchless Dual-Mode Return
     # =========================================================================
-    a.push(MASK18)
+    a.push(MASK20)
     a.op("AND")
     a.push(MEM_ROOT)
     a.op("MLOAD")
@@ -662,7 +689,6 @@ def build_runtime() -> bytes:
     a.op("RETURN")
 
     a.jumpdest("ret_fail")
-    # MEM_RET_OK is `1` for ILeanSphincs (`>> 224 == 0`) and `ERC7913_OK` for ERC-7913 (`>> 224 != 0`)!
     a.push(MEM_RET_OK)
     a.op("MLOAD")
     a.push(224)
@@ -689,22 +715,22 @@ def build_runtime() -> bytes:
     a.op("REVERT")
 
     # =========================================================================
-    # Subroutine: sub_wots (36 inlined 16-byte-stride chains with direct SHR/AND!)
+    # Subroutine: sub_wots (40 inlined 16-byte-stride chains, T = 375)
     # =========================================================================
     a.jumpdest("sub_wots")
     # Stack: [..., ret_pc, p, base, M]
     a.op("DUP2")
     a.push(7 << 96)
     a.op("OR")
-    a.push(0x08)
+    a.push(0x0A)
     a.op("MSTORE")
-    a.push(0x28)
+    a.push(0x2A)
     a.op("MSTORE")
     a.op("DUP2")
     a.op("CALLDATALOAD")
-    a.push(0x3A)
-    a.op("MSTORE")
     a.push(0x3E)
+    a.op("MSTORE")
+    a.push(0x42)
     a.push(0)
     a.op("KECCAK256")  # [..., ret_pc, p, base, digits]
 
@@ -712,14 +738,14 @@ def build_runtime() -> bytes:
     a.op("DUP1")
     a.push(1 << 96)
     a.op("OR")
-    a.push(0x68)
+    a.push(0x6A)
     a.op("MSTORE")
-    a.push(0x08)
-    a.op("MSTORE")     # [..., ret_pc, p, digits] (note: byte 0x23 is 0!)
+    a.push(0x0A)
+    a.op("MSTORE")     # [..., ret_pc, p, digits] (byte 0x25 is 0!)
 
-    # Shift digits >> 112 ONCE into d112 (144 bits = 36 nibbles) and run SWAR digit-sum == 340 check
-    a.push(112)
-    a.op("SHR")        # [..., ret_pc, p, d112]
+    # Shift digits >> 96 ONCE into d96 (160 bits = 40 nibbles) and check SWAR digit-sum == 375
+    a.push(96)
+    a.op("SHR")        # [..., ret_pc, p, d96]
     a.op("DUP1")
     a.op("DUP1")
     a.push(SWAR_MASK_NIB)
@@ -739,62 +765,55 @@ def build_runtime() -> bytes:
     a.push(SWAR_MASK_BYTE)
     a.op("AND")
     a.op("ADD")
-    a.push(SWAR_MUL_9_SHL112)
+    a.push(SWAR_MUL_10_SHL96)
     a.op("MUL")
     a.push(240)
     a.op("SHR")
-    a.push(340)
+    a.push(375)
     a.op("EQ")
     a.op("ISZERO")
     a.jumpi("ret_fail")
 
-    # 36 inlined computed-JUMP fallthrough WOTS+C chains with EXACT 16-byte stride!
-    # step == 0 uses PUSH0 (2 gas) + PUSH3 0x000027 (3 gas) to save 1 gas while keeping exact 16B stride.
     def emit_inlined_chain_body_16(chain_idx: int):
         for step in range(15):
             a.jumpdest(f"c{chain_idx}_s{step}")  # 1B
             if step == 0:
-                a.op("PUSH0")                    # 1B (2 gas)
-                a.push_exact(3, 0x27)            # 4B (3 gas)
+                a.op("PUSH0")                    # 1B
+                a.push_exact(3, 0x29)            # 4B
             else:
-                a.push_exact(1, step)            # 2B (3 gas)
-                a.push_exact(2, 0x27)            # 3B (3 gas)
-            a.op("MSTORE8")                      # 1B (3 gas)
-            a.push_exact(2, 0x28)                # 3B (3 gas)
-            a.op("MSTORE")                       # 1B (3 gas)
-            a.push_exact(2, 0x3A)                # 3B (3 gas)
-            a.op("PUSH0")                        # 1B (2 gas)
-            a.op("KECCAK256")                    # 1B (42 gas) -> 16B exact!
+                a.push_exact(1, step)            # 2B
+                a.push_exact(2, 0x29)            # 3B
+            a.op("MSTORE8")                      # 1B
+            a.push_exact(2, 0x2A)                # 3B
+            a.op("MSTORE")                       # 1B
+            a.push_exact(2, 0x3E)                # 3B
+            a.op("PUSH0")                        # 1B
+            a.op("KECCAK256")                    # 1B -> 16B exact!
         a.jumpdest(f"c{chain_idx}_s15")
-        a.push(0x88 + 18 * chain_idx)
+        a.push(0x8A + 20 * chain_idx)
         a.op("MSTORE")
 
-    # Direct nibble extraction from d112 (no BYTE(k), no odd-chain SHL on chains 0..34!):
-    # Nibble i (0..35) sits at bits (140 - 4*i)..(143 - 4*i) of d112.
-    # Shifting right by (136 - 4*i) and masking with 0xF0 directly yields `16 * d_i`!
-    # Chain 34 needs NO shift (`d112 & 0xF0`), and Chain 35 consumes `d112` via `(d112 << 4) & 0xF0`.
-    for i in range(36):
-        # Stack: [..., ret_pc, p, d112]
-        if i != 0:  # byte 0x23 is already 0 for chain 0!
+    for i in range(40):
+        if i != 0:  # byte 0x25 is already 0 for chain 0!
             a.push(i)
-            a.push(0x23)
+            a.push(0x25)
             a.op("MSTORE8")
         a.op("DUP2")          # p
-        a.push(4 + 18 * i)
+        a.push(4 + 20 * i)
         a.op("ADD")
-        a.op("CALLDATALOAD")  # [..., ret_pc, p, d112, v]
-        if i < 34:
-            a.op("DUP2")      # d112
-            a.push(136 - 4 * i)
+        a.op("CALLDATALOAD")  # [..., ret_pc, p, d96, v]
+        if i < 38:
+            a.op("DUP2")      # d96
+            a.push(152 - 4 * i)
             a.op("SHR")
             a.push(0xF0)
             a.op("AND")
-        elif i == 34:
-            a.op("DUP2")      # d112 (nibble 34 is already at bits 4..7!)
+        elif i == 38:
+            a.op("DUP2")      # d96
             a.push(0xF0)
             a.op("AND")
         else:
-            a.op("SWAP1")     # [..., ret_pc, p, v, d112] (consumes d112!)
+            a.op("SWAP1")     # consumes d96
             a.push(4)
             a.op("SHL")
             a.push(0xF0)
@@ -804,17 +823,16 @@ def build_runtime() -> bytes:
         a.op("JUMP")
         emit_inlined_chain_body_16(i)
 
-    # Stack: [..., ret_pc, p] -> pop p, return keccak256(0x60, 688)
-    a.op("POP")
-    a.push(688)
+    a.op("POP")  # drop p -> [..., ret_pc]
+    # WOTS public key: 42 + 40*20 = 842 bytes
+    a.push(842)
     a.push(0x60)
-    a.op("KECCAK256")
+    a.op("KECCAK256")  # [..., ret_pc, pk]
     a.op("SWAP1")
     a.op("JUMP")
 
     bytecode = a.assemble()
-    # Verify exact 16-byte stride across all 36 inlined chain tables!
-    for ci in range(36):
+    for ci in range(40):
         b0 = a.labels[f"c{ci}_s0"]
         for s in range(16):
             assert a.labels[f"c{ci}_s{s}"] == b0 + 16 * s, f"stride mismatch c{ci}_s{s}"
@@ -823,11 +841,11 @@ def build_runtime() -> bytes:
 
 def emit_solidity(runtime: bytes) -> str:
     n = len(runtime)
-    assert n <= 24576, f"exceeds EIP-170: {n} > 24576"
+    assert n <= 24576, f"Runtime bytecode {n} exceeds EIP-170 limit (24576)"
     hex_str = runtime.hex()
     return f"""// SPDX-License-Identifier: MIT
 // Auto-generated by scripts/generate_lean_sphincs_handrolled.py — do not edit manually.
-// Target spec: ethereum/lean-sphincs commit 164608f (leanSPHINCS:n18:h5.5.18:k16a10w16v36T340).
+// Target spec: ethereum/lean-sphincs commit b8baf1b (leanSPHINCS:160-v1, n=20, h=20+5+5, FORS 17x10, WOTS+C v=40,w=16,T=375).
 // Runtime bytecode size: {n} bytes (EIP-170 limit: 24,576 bytes).
 // Natively implements BOTH:
 //   - ILeanSphincs.verify(bytes32 P, bytes32 root, bytes32 m0, bytes32 m1, bytes calldata sig) -> bool
@@ -836,7 +854,8 @@ pragma solidity ^0.8.24;
 
 contract LeanSphincsVerifierHandrolled {{
     constructor() {{
-        bytes memory runtime = hex"{hex_str}";
+        bytes memory runtime =
+            hex"{hex_str}";
         assembly ("memory-safe") {{
             return(add(runtime, 32), mload(runtime))
         }}
@@ -847,13 +866,10 @@ contract LeanSphincsVerifierHandrolled {{
 
 if __name__ == "__main__":
     rt = build_runtime()
-    print(f"Assembled LeanSphincsVerifierHandrolled runtime: {len(rt)} bytes (under EIP-170 by {24576 - len(rt)} B)")
+    print(f"Assembled LeanSphincsVerifierHandrolled runtime: {len(rt)} bytes (EIP-170 headroom: {24576 - len(rt)} B)")
     out_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "..",
-        "src",
-        "utils",
-        "LeanSphincsVerifierHandrolled.sol",
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "src", "utils", "LeanSphincsVerifierHandrolled.sol",
     )
     with open(out_path, "w") as f:
         f.write(emit_solidity(rt))

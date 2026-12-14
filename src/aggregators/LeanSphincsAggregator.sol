@@ -13,14 +13,14 @@ import {ILeanSphincsAggregateVerifier} from "../interfaces/ILeanSphincsAggregate
 import {LeanSphincsEncoding as Encoding} from "../utils/LeanSphincsEncoding.sol";
 
 /// @notice ERC-4337 `IAggregator` for Ethereum's finalized leanSPHINCS specification
-/// (36-byte public keys, 5,646-byte direct signatures, 68-byte sorted `(publicKey(36) || digest(32))` claims).
+/// (40-byte public keys, 6,772-byte direct signatures, 72-byte sorted `(publicKey(40) || digest(32))` claims).
 /// @dev Caches EntryPoint v0.9's EIP-712 `domainSeparatorV4` as an immutable so `claimsFor` and
 /// `validateUserOpSignature` compute canonical EntryPoint v0.9 `userOpHash` values locally in scratch memory
 /// with ZERO per-op external `ENTRY_POINT.getUserOpHash(op)` calls and ZERO `Claim[]` heap allocations.
 contract LeanSphincsAggregator is IAggregator {
     uint256 public constant MAX_BATCH = 256;
     uint256 public constant MAX_PROOF_BYTES = 1024 * 1024;
-    uint256 public constant CLAIM_BYTES = 68;
+    uint256 public constant CLAIM_BYTES = 72;
 
     /// @dev `keccak256("")` fast-path constant for empty `initCode` / `callData` / `paymasterAndData`.
     bytes32 private constant _EMPTY_HASH = 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470;
@@ -76,7 +76,7 @@ contract LeanSphincsAggregator is IAggregator {
 
     function validateUserOpSignature(PackedUserOperation calldata op) external view returns (bytes memory) {
         (bytes calldata payload, uint256 parts) = Encoding.unwrap(op.signature, _validationType(op));
-        (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(payload);
+        (uint8 mode, bytes32 pkWord0, bytes8 pkTail) = Encoding.decode(payload);
         if (mode != Encoding.ORIGINAL) revert InvalidEnvelope();
 
         bytes32 domainSep = _activeDomainSeparator();
@@ -132,7 +132,7 @@ contract LeanSphincsAggregator is IAggregator {
     }
 
     /// @notice Canonical verifier input reconstructed from the final compact operations:
-    /// sorted, distinct 68-byte (`publicKey(36) || digest(32)`) records.
+    /// sorted, distinct 72-byte (`publicKey(40) || digest(32)`) records.
     function claimsFor(PackedUserOperation[] calldata userOps) public view returns (bytes memory statement) {
         uint256 count = userOps.length;
         if (count == 0 || count > MAX_BATCH) revert InvalidBatch();
@@ -144,14 +144,14 @@ contract LeanSphincsAggregator is IAggregator {
         if (count == 1) {
             PackedUserOperation calldata op = userOps[0];
             (bytes calldata payload,) = Encoding.unwrap(op.signature, _validationType(op));
-            (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(payload);
+            (uint8 mode, bytes32 pkWord0, bytes8 pkTail) = Encoding.decode(payload);
             if (mode != Encoding.COMPACT) revert InvalidEnvelope();
             bytes32 digest = Encoding.userOpDigest(_computeUserOpHash(op, domainSep));
             assembly ("memory-safe") {
                 let record := add(statement, 32)
                 mstore(record, pkWord0)
                 mstore(add(record, 32), pkTail)
-                mstore(add(record, 36), digest)
+                mstore(add(record, 40), digest)
             }
             return statement;
         }
@@ -160,15 +160,15 @@ contract LeanSphincsAggregator is IAggregator {
         for (uint256 i; i < count;) {
             PackedUserOperation calldata op = userOps[i];
             (bytes calldata payload,) = Encoding.unwrap(op.signature, _validationType(op));
-            (uint8 mode, bytes32 pkWord0, bytes4 pkTail) = Encoding.decode(payload);
+            (uint8 mode, bytes32 pkWord0, bytes8 pkTail) = Encoding.decode(payload);
             if (mode != Encoding.COMPACT) revert InvalidEnvelope();
             bytes32 digest = Encoding.userOpDigest(_computeUserOpHash(op, domainSep));
             assembly ("memory-safe") {
                 mstore(add(add(digests, 32), shl(5, i)), digest)
-                let record := add(add(statement, 32), mul(i, 68))
+                let record := add(add(statement, 32), mul(i, 72))
                 mstore(record, pkWord0)
                 mstore(add(record, 32), pkTail)
-                mstore(add(record, 36), digest)
+                mstore(add(record, 40), digest)
             }
             unchecked {
                 ++i;
@@ -176,7 +176,7 @@ contract LeanSphincsAggregator is IAggregator {
         }
         if (LibSort.hasDuplicate(digests)) revert DuplicateOperation();
 
-        // In-place heap sort directly on the 68-byte records inside `statement` (zero `Claim[]` allocation!).
+        // In-place heap sort directly on the 72-byte records inside `statement` (zero `Claim[]` allocation!).
         unchecked {
             for (uint256 i = count >> 1; i > 0; --i) {
                 _siftDownStatement(statement, i - 1, count);
@@ -257,7 +257,7 @@ contract LeanSphincsAggregator is IAggregator {
         }
     }
 
-    function _verifyDirect(bytes32 pkWord0, bytes4 pkTail, bytes32 digest, bytes calldata sig)
+    function _verifyDirect(bytes32 pkWord0, bytes8 pkTail, bytes32 digest, bytes calldata sig)
         private
         view
         returns (bool valid)
@@ -274,11 +274,11 @@ contract LeanSphincsAggregator is IAggregator {
             mstore(add(ptr, 0x44), digest)
             mstore(add(ptr, 0x64), 0)
             mstore(add(ptr, 0x84), 0xa0)
-            mstore(add(ptr, 0xa4), 5646)
-            mstore(add(ptr, 0x16c4), 0)
-            calldatacopy(add(ptr, 0xc4), sig.offset, 5646)
+            mstore(add(ptr, 0xa4), 6772)
+            mstore(add(ptr, 0x1b24), 0)
+            calldatacopy(add(ptr, 0xc4), sig.offset, 6772)
 
-            let ok := staticcall(gas(), target, ptr, 0x16e4, 0x00, 0x20)
+            let ok := staticcall(gas(), target, ptr, 0x1b44, 0x00, 0x20)
             valid := and(and(ok, iszero(lt(returndatasize(), 0x20))), eq(mload(0x00), 1))
         }
     }
@@ -290,26 +290,26 @@ contract LeanSphincsAggregator is IAggregator {
         }
     }
 
-    /// @dev In-place heap sift-down directly over packed 68-byte records in `statement`.
+    /// @dev In-place heap sift-down directly over packed 72-byte records in `statement`.
     function _siftDownStatement(bytes memory statement, uint256 parent, uint256 end) private pure {
         assembly ("memory-safe") {
             let base := add(statement, 32)
-            let mask4 := 0xffffffff00000000000000000000000000000000000000000000000000000000
+            let mask8 := 0xffffffffffffffff000000000000000000000000000000000000000000000000
             for {} 1 {} {
                 let child := add(shl(1, parent), 1)
                 if iszero(lt(child, end)) { break }
 
-                let cPtr := add(base, mul(child, 68))
+                let cPtr := add(base, mul(child, 72))
                 let cW0 := mload(cPtr)
-                let cT := and(mload(add(cPtr, 32)), mask4)
-                let cD := mload(add(cPtr, 36))
+                let cT := and(mload(add(cPtr, 32)), mask8)
+                let cD := mload(add(cPtr, 40))
 
                 let right := add(child, 1)
                 if lt(right, end) {
-                    let rPtr := add(cPtr, 68)
+                    let rPtr := add(cPtr, 72)
                     let rW0 := mload(rPtr)
-                    let rT := and(mload(add(rPtr, 32)), mask4)
-                    let rD := mload(add(rPtr, 36))
+                    let rT := and(mload(add(rPtr, 32)), mask8)
+                    let rD := mload(add(rPtr, 40))
                     let childLtRight := 0
                     switch eq(cW0, rW0)
                     case 0 { childLtRight := lt(cW0, rW0) }
@@ -327,10 +327,10 @@ contract LeanSphincsAggregator is IAggregator {
                     }
                 }
 
-                let pPtr := add(base, mul(parent, 68))
+                let pPtr := add(base, mul(parent, 72))
                 let pW0 := mload(pPtr)
-                let pT := and(mload(add(pPtr, 32)), mask4)
-                let pD := mload(add(pPtr, 36))
+                let pT := and(mload(add(pPtr, 32)), mask8)
+                let pD := mload(add(pPtr, 40))
                 let parentLtChild := 0
                 switch eq(pW0, cW0)
                 case 0 { parentLtChild := lt(pW0, cW0) }
@@ -341,14 +341,12 @@ contract LeanSphincsAggregator is IAggregator {
                 }
                 if iszero(parentLtChild) { break }
 
-                // Swap 68-byte records at pPtr and cPtr (save trailing 28 bytes past record end only if needed:
-                // writing 32B at +36 touches exact bytes +36..+67, zero spillover past 68B!).
                 mstore(pPtr, cW0)
                 mstore(add(pPtr, 32), cT)
-                mstore(add(pPtr, 36), cD)
+                mstore(add(pPtr, 40), cD)
                 mstore(cPtr, pW0)
                 mstore(add(cPtr, 32), pT)
-                mstore(add(cPtr, 36), pD)
+                mstore(add(cPtr, 40), pD)
 
                 parent := child
             }
@@ -358,21 +356,21 @@ contract LeanSphincsAggregator is IAggregator {
     function _swapRecord(bytes memory statement, uint256 a, uint256 b) private pure {
         assembly ("memory-safe") {
             let base := add(statement, 32)
-            let mask4 := 0xffffffff00000000000000000000000000000000000000000000000000000000
-            let aPtr := add(base, mul(a, 68))
-            let bPtr := add(base, mul(b, 68))
+            let mask8 := 0xffffffffffffffff000000000000000000000000000000000000000000000000
+            let aPtr := add(base, mul(a, 72))
+            let bPtr := add(base, mul(b, 72))
             let aW0 := mload(aPtr)
-            let aT := and(mload(add(aPtr, 32)), mask4)
-            let aD := mload(add(aPtr, 36))
+            let aT := and(mload(add(aPtr, 32)), mask8)
+            let aD := mload(add(aPtr, 40))
             let bW0 := mload(bPtr)
-            let bT := and(mload(add(bPtr, 32)), mask4)
-            let bD := mload(add(bPtr, 36))
+            let bT := and(mload(add(bPtr, 32)), mask8)
+            let bD := mload(add(bPtr, 40))
             mstore(aPtr, bW0)
             mstore(add(aPtr, 32), bT)
-            mstore(add(aPtr, 36), bD)
+            mstore(add(aPtr, 40), bD)
             mstore(bPtr, aW0)
             mstore(add(bPtr, 32), aT)
-            mstore(add(bPtr, 36), aD)
+            mstore(add(bPtr, 40), aD)
         }
     }
 }

@@ -45,8 +45,8 @@ contract ERC7913LeanSphincsVerifierTest is Test {
 
     function test_verifyKnownAnswerZeroStorageAndRejectsInvalidInputs() public {
         (bytes memory pk, bytes memory sig) = _kat();
-        assertEq(pk.length, 36);
-        assertEq(sig.length, 5646);
+        assertEq(pk.length, 40);
+        assertEq(sig.length, 6772);
 
         bytes memory cd = abi.encodeCall(erc7913.verify, (pk, KAT_MESSAGE, sig));
         assertEq(erc7913.verify(pk, KAT_MESSAGE, sig), MAGIC_OK);
@@ -77,19 +77,19 @@ contract ERC7913LeanSphincsVerifierTest is Test {
         badPk[0] ^= bytes1(0x01);
         assertEq(erc7913.verify(badPk, KAT_MESSAGE, sig), MAGIC_INVALID);
         badPk[0] ^= bytes1(0x01);
-        badPk[18] ^= bytes1(0x01);
+        badPk[20] ^= bytes1(0x01);
         assertEq(erc7913.verify(badPk, KAT_MESSAGE, sig), MAGIC_INVALID);
-        badPk[18] ^= bytes1(0x01);
-        badPk[35] ^= bytes1(0x01);
+        badPk[20] ^= bytes1(0x01);
+        badPk[39] ^= bytes1(0x01);
         assertEq(erc7913.verify(badPk, KAT_MESSAGE, sig), MAGIC_INVALID);
 
         assertEq(erc7913.verify("", KAT_MESSAGE, sig), MAGIC_INVALID);
         assertEq(erc7913.verify(new bytes(32), KAT_MESSAGE, sig), MAGIC_INVALID);
-        assertEq(erc7913.verify(new bytes(35), KAT_MESSAGE, sig), MAGIC_INVALID);
+        assertEq(erc7913.verify(new bytes(39), KAT_MESSAGE, sig), MAGIC_INVALID);
         assertEq(erc7913.verify(bytes.concat(pk, bytes1(0x01)), KAT_MESSAGE, sig), MAGIC_INVALID);
 
         assertEq(erc7913.verify(pk, KAT_MESSAGE, hex"1234"), MAGIC_INVALID);
-        assertEq(erc7913.verify(pk, KAT_MESSAGE, new bytes(5645)), MAGIC_INVALID);
+        assertEq(erc7913.verify(pk, KAT_MESSAGE, new bytes(6771)), MAGIC_INVALID);
         assertEq(erc7913.verify(pk, KAT_MESSAGE, bytes.concat(sig, bytes1(0x00))), MAGIC_INVALID);
         assertEq(erc7913.verify(pk, KAT_MESSAGE, new bytes(7740)), MAGIC_INVALID);
     }
@@ -97,8 +97,8 @@ contract ERC7913LeanSphincsVerifierTest is Test {
     function test_revertingUnderlyingVerifierReturnsInvalidWithoutReverting() public {
         RevertingLeanSphincs rev = new RevertingLeanSphincs();
         ERC7913LeanSphincsVerifier adapter = new ERC7913LeanSphincsVerifier(rev);
-        bytes memory dummyPk = new bytes(36);
+        bytes memory dummyPk = new bytes(40);
         dummyPk[0] = 0x01;
-        assertEq(adapter.verify(dummyPk, KAT_MESSAGE, new bytes(5646)), MAGIC_INVALID);
+        assertEq(adapter.verify(dummyPk, KAT_MESSAGE, new bytes(6772)), MAGIC_INVALID);
     }
 }

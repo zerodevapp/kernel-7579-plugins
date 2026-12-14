@@ -5,7 +5,7 @@ import {Test, console2} from "forge-std/Test.sol";
 import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 
 /// @notice Verification tests for Ethereum's finalized leanSPHINCS verifier (`lean-sphincs/LeanSphincs.sol`,
-/// imported via Soldeer from `ethereum/lean-sphincs` commit `164608f`, `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`).
+/// imported via Soldeer from `ethereum/lean-sphincs` commit `b8baf1b`, `leanSPHINCS:160-v1`).
 contract LeanSphincsTest is Test {
     string private constant UPSTREAM_VEC = "test/fixtures/lean_sphincs_upstream_key0_0.hex";
 
@@ -26,7 +26,7 @@ contract LeanSphincsTest is Test {
 
     function test_upstreamVectorPythonKey0_0AndGas() public {
         (bytes32 P, bytes32 root, bytes32 m0, bytes32 m1, bytes memory sig) = _upstreamVec();
-        assertEq(sig.length, 5646);
+        assertEq(sig.length, 6772);
 
         bytes memory cd = abi.encodeCall(verifier.verify, (P, root, m0, m1, sig));
         assertTrue(verifier.verify(P, root, m0, m1, sig));
@@ -41,8 +41,7 @@ contract LeanSphincsTest is Test {
         uint256 callGas = g0 - gasleft();
         assertTrue(ok);
         console2.log("LeanSphincs.verify bare staticcall gas (upstream python_key0_0):", callGas);
-        // Upstream warm baseline is 81,958 gas (+2,500 cold access when forge isolates calls).
-        assertLt(callGas, 85_000, "verifier should match upstream ~82k warm (~84.5k isolated) baseline");
+        assertLt(callGas, 100_000, "verifier should match upstream ~92k warm (~95k isolated) baseline");
 
         // Rejects non-zero low padding bytes on P, root, or m1
         assertFalse(verifier.verify(P | bytes32(uint256(1)), root, m0, m1, sig));
@@ -59,11 +58,11 @@ contract LeanSphincsTest is Test {
         tampered[0] ^= bytes1(0x01);
         assertFalse(verifier.verify(P, root, m0, m1, tampered));
         tampered[0] ^= bytes1(0x01);
-        tampered[5645] ^= bytes1(0x80);
+        tampered[6771] ^= bytes1(0x80);
         assertFalse(verifier.verify(P, root, m0, m1, tampered));
 
         // Rejects wrong signature lengths
         assertFalse(verifier.verify(P, root, m0, m1, bytes.concat(sig, hex"00")));
-        assertFalse(verifier.verify(P, root, m0, m1, new bytes(5645)));
+        assertFalse(verifier.verify(P, root, m0, m1, new bytes(6771)));
     }
 }

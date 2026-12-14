@@ -13,7 +13,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {SIG_VALIDATION_SUCCESS_UINT, SIG_VALIDATION_FAILED_UINT} from "src/types/Constants.sol";
 
 /// @notice Differential equivalence & gas benchmark suite comparing our hand-rolled EVM verifier
-/// (`LeanSphincsVerifierHandrolled`) against Ethereum's verbatim `LeanSphincs.sol` (`164608f`)
+/// (`LeanSphincsVerifierHandrolled`) against Ethereum's verbatim `LeanSphincs.sol` (`b8baf1b`, `leanSPHINCS:160-v1`)
 /// and `ERC7913LeanSphincsVerifier`.
 contract LeanSphincsHandrolledTest is Test {
     string private constant UPSTREAM_VEC = "test/fixtures/lean_sphincs_upstream_key0_0.hex";
@@ -86,7 +86,7 @@ contract LeanSphincsHandrolledTest is Test {
         assertFalse(hr.verify(P, root, m0 ^ bytes32(uint256(1)), m1, sig));
         assertFalse(hr.verify(P, root, m0, m1 ^ bytes32(uint256(1) << 255), sig));
 
-        uint256[7] memory probeOffsets = [uint256(0), 18, 1500, 3186, 3928, 4670, 5645];
+        uint256[7] memory probeOffsets = [uint256(0), 20, 1500, 3760, 4664, 5568, 6771];
         for (uint256 i; i < probeOffsets.length; ++i) {
             bytes memory bad = bytes.concat(sig);
             bad[probeOffsets[i]] ^= bytes1(0x01);
@@ -96,7 +96,7 @@ contract LeanSphincsHandrolledTest is Test {
 
         // Wrong lengths return false (do not revert)
         assertFalse(hr.verify(P, root, m0, m1, bytes.concat(sig, hex"00")));
-        assertFalse(hr.verify(P, root, m0, m1, new bytes(5645)));
+        assertFalse(hr.verify(P, root, m0, m1, new bytes(6771)));
         assertFalse(hr.verify(P, root, m0, m1, ""));
 
         // Unknown selector reverts
@@ -128,10 +128,10 @@ contract LeanSphincsHandrolledTest is Test {
         // Rejects bad key lengths, bad sig lengths, wrong hash, tampered key, tampered sig
         assertEq(hr7913.verify("", KAT_MESSAGE, sig), MAGIC_INVALID);
         assertEq(hr7913.verify(new bytes(32), KAT_MESSAGE, sig), MAGIC_INVALID);
-        assertEq(hr7913.verify(new bytes(35), KAT_MESSAGE, sig), MAGIC_INVALID);
+        assertEq(hr7913.verify(new bytes(39), KAT_MESSAGE, sig), MAGIC_INVALID);
         assertEq(hr7913.verify(bytes.concat(pk, hex"00"), KAT_MESSAGE, sig), MAGIC_INVALID);
         assertEq(hr7913.verify(pk, KAT_MESSAGE, ""), MAGIC_INVALID);
-        assertEq(hr7913.verify(pk, KAT_MESSAGE, new bytes(5645)), MAGIC_INVALID);
+        assertEq(hr7913.verify(pk, KAT_MESSAGE, new bytes(6771)), MAGIC_INVALID);
         assertEq(hr7913.verify(pk, KAT_MESSAGE, bytes.concat(sig, hex"00")), MAGIC_INVALID);
         assertEq(hr7913.verify(pk, ~KAT_MESSAGE, sig), MAGIC_INVALID);
 
@@ -139,7 +139,7 @@ contract LeanSphincsHandrolledTest is Test {
         badPk[0] ^= 0x01;
         assertEq(hr7913.verify(badPk, KAT_MESSAGE, sig), MAGIC_INVALID);
         badPk[0] ^= 0x01;
-        badPk[35] ^= 0x01;
+        badPk[39] ^= 0x01;
         assertEq(hr7913.verify(badPk, KAT_MESSAGE, sig), MAGIC_INVALID);
 
         bytes memory badSig = bytes.concat(sig);
@@ -149,7 +149,7 @@ contract LeanSphincsHandrolledTest is Test {
 
     function testFuzz_handrolledMatchesUpstreamOnBitFlips(uint16 rawPos, uint8 mask) public {
         vm.assume(mask != 0);
-        uint256 pos = uint256(rawPos) % 5646;
+        uint256 pos = uint256(rawPos) % 6772;
         (bytes32 P, bytes32 root, bytes32 m0, bytes32 m1, bytes memory sig) = _upstreamVec();
         sig[pos] ^= bytes1(mask);
         bool upRes = upstream.verify(P, root, m0, m1, sig);
@@ -159,9 +159,9 @@ contract LeanSphincsHandrolledTest is Test {
     }
 
     function testFuzz_handrolledMatchesUpstreamOnPaddingAndLengths(
-        uint112 padP,
-        uint112 padRoot,
-        uint224 padM1,
+        uint96 padP,
+        uint96 padRoot,
+        uint192 padM1,
         uint16 badLen
     ) public {
         (bytes32 P, bytes32 root, bytes32 m0, bytes32 m1, bytes memory sig) = _upstreamVec();
@@ -170,20 +170,20 @@ contract LeanSphincsHandrolledTest is Test {
         bytes32 m12 = m1 | bytes32(uint256(padM1));
         assertEq(ILeanSphincs(handrolled).verify(p2, r2, m0, m12, sig), upstream.verify(p2, r2, m0, m12, sig));
 
-        uint256 len = uint256(badLen) % 6000;
-        if (len != 5646) {
+        uint256 len = uint256(badLen) % 7000;
+        if (len != 6772) {
             bytes memory bogus = new bytes(len);
             assertEq(ILeanSphincs(handrolled).verify(P, root, m0, m1, bogus), false);
-            assertEq(IERC7913SignatureVerifier(handrolled).verify(new bytes(36), m0, bogus), MAGIC_INVALID);
+            assertEq(IERC7913SignatureVerifier(handrolled).verify(new bytes(40), m0, bogus), MAGIC_INVALID);
         }
     }
 
     function test_handrolledWorksWithLeanSphincsValidator() public {
-        bytes memory pk1 = hex"afab9b56e6b60e0bd022251a539abb0431a1934cca1352a970f81f21710b59e0f69046a7";
+        bytes memory pk1 = hex"26d5c51aef56153068ec03cbadb0a15cdaabdc3b0471a79cbdfd57ff8bc4d1e40780b82f7c05314f";
         bytes32 userOpHash1 = keccak256("lean-sphincs-module-userop-1");
         bytes memory blob = vm.readFileBinary("test/fixtures/lean_sphincs_modules.bin");
-        bytes memory sig0 = new bytes(5646);
-        for (uint256 i; i < 5646; ++i) {
+        bytes memory sig0 = new bytes(6772);
+        for (uint256 i; i < 6772; ++i) {
             sig0[i] = blob[i];
         }
 
