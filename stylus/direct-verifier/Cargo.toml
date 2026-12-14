@@ -1,0 +1,23 @@
+[package]
+name = "lean-sphincs-verifier-stylus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Default uses Nitro's `vm_hooks::native_keccak256` hostio (~39.7k total execution gas, only ~4.1k above the 35,664 gas Keccak floor!).
+# Enable `wasm-keccak` to benchmark pure in-WASM `keccak_f1600` (~105.0k execution gas).
+default = []
+wasm-keccak = []
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

@@ -26,3 +26,10 @@ log/
 coverage_*.log
 scratch_*.log
 scratch_*.txt
+
+# Stylus build artifacts
+stylus/*/target/
+
+# Soldeer git dependency (installed via `forge soldeer install` from soldeer.lock)
+dependencies/lean-sphincs-*/
+__pycache__/
