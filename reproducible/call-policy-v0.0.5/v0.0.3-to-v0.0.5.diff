@@ -1,0 +1,89 @@
+--- v0.0.3-CallPolicy.sol	2026-12-15 11:18:18
++++ src/CallPolicy.sol	2026-12-15 11:18:02
+@@ -25,7 +25,8 @@
+     GREATER_THAN_OR_EQUAL,
+     LESS_THAN_OR_EQUAL,
+     NOT_EQUAL,
+-    ONE_OF
++    ONE_OF,
++    SUBSTR_EQUAL
+ }
+ 
+ enum Status {
+@@ -39,6 +40,8 @@
+     error InvalidCallData();
+     error CallViolatesParamRule();
+     error CallViolatesValueRule();
++    error ParamTooShort();
++    error CallViolatesTargetRule();
+ 
+     mapping(address => uint256) public usedIds;
+     mapping(bytes32 id => mapping(address => Status)) public status;
+@@ -48,6 +51,10 @@
+         return usedIds[wallet] > 0;
+     }
+ 
++    function setPermission(bytes32 _id, bytes32 _permissionHash, address _owner, bytes memory _permission) internal {
++        encodedPermissions[_id][_permissionHash][_owner] = _permission;
++    }
++
+     function checkUserOpPolicy(bytes32 id, PackedUserOperation calldata userOp)
+         external
+         payable
+@@ -111,7 +118,7 @@
+ 
+         // if still no permission found, then the call is not allowed
+         if (encodedPermission.length == 0) {
+-            revert InvalidCallData();
++            revert CallViolatesTargetRule();
+         }
+ 
+         (uint256 allowedValue, ParamRule[] memory rules) = abi.decode(encodedPermission, (uint256, ParamRule[]));
+@@ -146,6 +153,25 @@
+                 if (!oneOfStatus) {
+                     return false;
+                 }
++            } else if (rule.condition == ParamCondition.SUBSTR_EQUAL) {
++                require(rule.params.length == 3, "substr equal condition must have 3 params");
++                uint256 start = uint256(rule.params[0]);
++                uint256 length = uint256(rule.params[1]);
++                bytes32 expected = rule.params[2];
++                uint256 paramOffset = 4 + rule.offset;
++                uint64 ptr;
++                bytes calldata paramData;
++                uint256 paramLength;
++                assembly {
++                    ptr := add(calldataload(add(data.offset, paramOffset)), add(data.offset, 4))
++                    paramData.offset := add(ptr, add(start, 0x20))
++                    paramLength := calldataload(ptr)
++                    paramData.length := length
++                }
++                require(paramLength >= start + length, ParamTooShort());
++                if (keccak256(paramData) != expected) {
++                    return false;
++                }
+             }
+         }
+         return true;
+@@ -179,13 +205,16 @@
+ 
+             // check if the params length is correct
+             for (uint256 j = 0; j < permissions[i].rules.length; j++) {
+-                if (permissions[i].rules[j].condition != ParamCondition.ONE_OF) {
+-                    require(permissions[i].rules[j].params.length == 1, "only OneOf condition can have multiple params");
++                if (permissions[i].rules[j].condition != ParamCondition.ONE_OF && permissions[i].rules[j].condition != ParamCondition.SUBSTR_EQUAL) {
++                    require(permissions[i].rules[j].params.length == 1, "only OneOf and SubstrEqual condition can have multiple params");
++                } else if (permissions[i].rules[j].condition == ParamCondition.SUBSTR_EQUAL) {
++                    require(permissions[i].rules[j].params.length == 3, "substr equal condition must have 3 params");
+                 }
+             }
+-
+-            encodedPermissions[id][permissionHash][msg.sender] =
+-                abi.encode(permissions[i].valueLimit, permissions[i].rules);
++            setPermission(
++                id,permissionHash,msg.sender,
++                abi.encode(permissions[i].valueLimit, permissions[i].rules)
++            );
+         }
+         status[id][msg.sender] = Status.Live;
+         usedIds[msg.sender]++;

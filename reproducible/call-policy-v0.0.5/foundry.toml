@@ -1,0 +1,11 @@
+# Reproduces CallPolicy v0.0.5 (0x85770b902D1e503D5f5141d9eaC16d0d08eEaDd2) byte-for-byte.
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.30"   # any of 0.8.26 .. 0.8.31 gives identical output
+evm_version = "cancun"
+via_ir = true
+optimizer = false
+bytecode_hash = "none"
+cbor_metadata = false
