@@ -49,6 +49,9 @@ contract RateLimitPolicy is PolicyBase {
         require(_data.length >= 12, InvalidInstallData());
         uint48 interval = uint48(bytes6(_data[0:6]));
         uint48 initialCount = uint48(bytes6(_data[6:12]));
+        // A zero interval silently disables the limiter: resetDate == install timestamp makes
+        // every later check take the reset branch, refilling storedCount to initialCount per op.
+        require(interval > 0, InvalidInstallData());
         rateLimitConfigs[id][msg.sender] = RateLimitConfig(interval, initialCount);
 
         // Initialize the state: set storedCount to initialCount and resetDate to now + interval.

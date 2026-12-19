@@ -310,4 +310,12 @@ contract RateLimitPolicyTest is PolicyTestBase {
         vm.expectRevert();
         policy.onUninstall(abi.encodePacked(id, installData()));
     }
+
+    function test_onInstall_RevertWhen_IntervalZero() public {
+        bytes32 id = policyId();
+        vm.prank(WALLET);
+        vm.expectRevert(RateLimitPolicy.InvalidInstallData.selector);
+        policy.onInstall(abi.encodePacked(id, bytes6(uint48(0)), bytes6(uint48(5))));
+    }
+
 }
